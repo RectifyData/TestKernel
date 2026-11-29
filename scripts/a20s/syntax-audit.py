@@ -41,6 +41,7 @@ def check(label, condition):
 fork = read("kernel/fork.c")
 fd = read("fs/file.c")
 check("single close_range implementation", len(re.findall(r"^int __close_range\(", fd, re.M)) == 1)
+check("compat robust futex declaration", "extern void compat_exit_robust_list(struct task_struct *curr);" in read("include/linux/compat.h"))
 check("legacy mm_release linkage", len(re.findall(r"^void mm_release\(", fork, re.M)) == 1)
 check("no missing newer futex lifecycle API", not re.search(r"\bfutex_(?:init_task|exec_release|exit_release)\(", fork))
 check("HugeTLB init enabled/disabled declarations", read("include/linux/hugetlb.h").count("void hugetlb_count_init(") == 2)
