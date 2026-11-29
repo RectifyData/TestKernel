@@ -26,3 +26,6 @@ Runtime verification: baseline with OC disabled, capture dmesg/logcat/pstore, co
 ## Follow-up syscall backport
 - `epoll_pwait2` (441) for native ARM64 and ARM32 compat, using fixed-width seconds/nanoseconds and the existing high-resolution wait path. Existing epoll_wait/pwait millisecond callers retained, invalid timeout rejected, NULL waits indefinitely. Adaptation of Linux 5.11 epoll work (58169a52ebc9a733aeb5bea857bc5daa71a301bb), runtime not tested.
 - A closer candidate for remaining large migrations: https://github.com/anton-scholten/lineageos-galaxy-tab-s5e documents a 4.9 Samsung Qualcomm port using ~2450 ExyHyperBrick eBPF patches and EROFS. Port the generic commits with provenance and resolve conflicts instead of replacing A20s hardware code; still requires userspace encryption work.
+
+## close_range follow-up
+Native and compat syscall 436 now implement inclusive closing, CLOEXEC and UNSHARE with the existing 4.9 dup_fd ABI. The file table is locked while selecting/removing entries, and file release happens outside the spinlock. No modern fdtable signature replacement. Build and device tests pending.

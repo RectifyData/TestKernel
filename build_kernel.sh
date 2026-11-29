@@ -72,7 +72,7 @@ make -j"$jobs" "${args[@]}" KSU_VERSION_OVERRIDE="$KSU_VERSION_OVERRIDE" KSU_VER
 test -s "$out/arch/arm64/boot/Image"
 # Confirm the linked kernel, not merely its Makefile output.
 "${cross}nm" "$out/vmlinux" > "$out/ksu-symbols.txt"
-for sym in kernelsu_init ksu_handle_sys_reboot ksu_handle_setresuid sys_epoll_pwait2 compat_sys_epoll_pwait2; do
+for sym in kernelsu_init ksu_handle_sys_reboot ksu_handle_setresuid sys_epoll_pwait2 compat_sys_epoll_pwait2 sys_close_range; do
   grep -Eq "[[:space:]]$sym$" "$out/ksu-symbols.txt" || { echo "Missing linked symbol: $sym" >&2; exit 1; }
 done
 LC_ALL=C strings "$out/vmlinux" > "$out/ksu-strings.txt"
