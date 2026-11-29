@@ -931,6 +931,11 @@ int cap_task_prctl(int option, unsigned long arg2, unsigned long arg3,
 
 	switch (option) {
 	case PR_CAPBSET_READ:
+		/* Android 17 zygote iterates capabilities 38..40. These
+		 * capabilities are absent, never grant them or extend cap_valid.
+		 */
+		if (arg2 >= 38 && arg2 <= 40)
+			return 0;
 		if (!cap_valid(arg2))
 			return -EINVAL;
 		return !!cap_raised(old->cap_bset, arg2);

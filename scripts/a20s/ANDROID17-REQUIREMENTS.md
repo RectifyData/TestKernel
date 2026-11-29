@@ -1,0 +1,24 @@
+# Android 17 legacy kernel audit (SM-A207M/F)
+
+This is a boot-oriented legacy adaptation, not Android 17 CDD/GKI compliance. Keep Linux 4.9.227 reported accurately and retain the original A20s hardware tree and KernelSU. CPU OC stays disabled by default.
+
+## Implemented in this change
+- Real cpuset v2 semantics in v1 hierarchies, mount option and mount reporting. Adapted from Waiman Long's upstream e1cba4b85daa / b8d1b8ee93df, including bind-cache and hotplug-lock fixes e06b678e3b4e / b8eb5fd5bdb4. Vendor cpus_requested handling retained; task attach uses effective mask in v2 mode.
+- Correct wipe-on-fork anon_vma lifetime per upstream 93949bb21b52; actual child zeroing retained.
+- SELinux modern netlink xperm encoding recognized for legacy policies without netlink_xperm capability, adapted from xbill9 bf173c3ec796. Legacy nlmsg permissions remain authoritative; this does NOT implement netlink xperm enforcement. Policies requesting that capability are rejected for those rules. Legacy Android M decoding remains unchanged.
+- PR_CAPBSET_READ returns absent (0) for unsupported capabilities 38..40 for native zygote. This is a deliberately narrow compatibility deviation, not a capability implementation; cap_valid, capset, drop, and authorization remain unchanged. No capabilities granted.
+
+## Remaining kernel subsystem work
+| Requirement | Existing evidence / missing work |
+| --- | --- |
+| eBPF 5.10+ features | Existing 4.9 BPF and cgroup programs; need real verifier, map types, ringbuf, sk_storage, BTF, object info, attach/link, helpers, networking integration and lifetime fixes. Header additions alone are insufficient. |
+| Modern fscrypt | Existing v1 fscrypt; absent FS_IOC_ADD_ENCRYPTION_KEY. Need complete key management, ext4/f2fs integration and filesystem encryption validation, not an ioctl success stub. |
+| DMA-BUF heaps | Legacy ION; full heap ABI plus vendor/gralloc compatibility needed. |
+| Binder modern extensions | Inventory in kernel-capabilities.json; need implementation and ABI tests for missing ioctls. |
+| SELinux modern policy | Only legacy netlink parsing; full netlink xperm, other policy capabilities and version support not present. |
+| EROFS and newer file systems | Need actual source and filesystem validation; ext4 GSI remains preferable for testing. |
+| Platform version gates / HALs | Cannot be satisfied by kernel backports alone; Android 17 bpfloader/netd, vold/init, zygote, VINTF and vendor policy may still require userspace modifications. |
+
+Sources: https://dev.to/gde/android-16-on-a-49-kernel-lineageos-232-on-the-pixel-3a-5e79 ; https://dev.to/gde/android-17-on-a-49-kernel-lineageos-240-on-the-pixel-3a-1mok ; https://source.android.com/docs/compatibility/17/android-17-cdd ; https://source.android.com/docs/core/architecture/kernel/android-common . Other devices' results are not A20s boot evidence.
+
+Runtime verification: baseline with OC disabled, capture dmesg/logcat/pstore, confirm sys.boot_completed, test cpuset mount in isolated namespace (do not remount active Android hierarchy), test-wipeonfork.c, networking, encryption, calls and camera. Never format data just to exercise a new encryption implementation. Build success does not prove boot success.

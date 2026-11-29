@@ -628,10 +628,8 @@ static __latent_entropy int dup_mmap(struct mm_struct *mm,
 			goto fail_nomem_policy;
 		tmp->vm_mm = mm;
 		if (tmp->vm_flags & VM_WIPEONFORK) {
-			/* Child keeps the mapping, but none of the parent's pages. */
+			/* Allocate a new anon_vma on fault; never reuse a parent's. */
 			tmp->anon_vma = NULL;
-			if (anon_vma_prepare(tmp))
-				goto fail_nomem_anon_vma_fork;
 		} else if (anon_vma_fork(tmp, mpnt))
 			goto fail_nomem_anon_vma_fork;
 		tmp->vm_flags &=
