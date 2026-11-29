@@ -36,10 +36,11 @@ jobs:
           mkdir artifacts
           cp out/arch/arm64/boot/{Image,Image.gz,Image.gz-dtb} artifacts/
           cp out/.config artifacts/kernel.config
+          cp out/ksu-version.txt artifacts/ksu-version.txt
           gzip -t artifacts/Image.gz
           test -s artifacts/Image.gz-dtb
           cd artifacts
-          sha256sum Image Image.gz Image.gz-dtb kernel.config > SHA256SUMS
+          sha256sum Image Image.gz Image.gz-dtb kernel.config ksu-version.txt > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: A20s-kernel
@@ -48,4 +49,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s GSI kernel ${GITHUB_SHA:0:8}" --notes "Raw ARM64 kernel build for Galaxy A20s GSI bring-up. SELinux permissive. SM-A207F/M boot has not been tested. Assets are kernel payloads, not flashable boot images."
+          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s GSI kernel ${GITHUB_SHA:0:8}" --notes "Raw ARM64 kernel build for Galaxy A20s GSI bring-up. KernelSU-Next v3.4.0-legacy (33294), verified compile flags and linked version tag, initial manager discovery at boot completion. SELinux permissive. SM-A207F/M boot has not been tested. Assets are kernel payloads, not flashable boot images. Use official 3.4.0 manager build 33294; runtime detection not verified."
