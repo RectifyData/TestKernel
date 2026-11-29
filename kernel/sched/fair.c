@@ -5766,6 +5766,8 @@ static unsigned long group_max_util(struct energy_env *eenv, int cpu_idx)
 		if (unlikely(cpu == eenv->cpu[cpu_idx].cpu_id))
 			util += eenv->util_delta;
 
+		util = uclamp_rq_util_with(cpu_rq(cpu), util,
+			cpu == eenv->cpu[cpu_idx].cpu_id ? eenv->p : NULL);
 		max_util = max(max_util, util);
 
 		/*
@@ -11801,6 +11803,10 @@ const struct sched_class fair_sched_class = {
 	.fixup_walt_sched_stats	= walt_fixup_sched_stats_fair,
 	.fixup_cumulative_runnable_avg =
 		walt_fixup_cumulative_runnable_avg_fair,
+#endif
+
+#ifdef CONFIG_UCLAMP_TASK
+	.uclamp_enabled		= 1,
 #endif
 };
 
