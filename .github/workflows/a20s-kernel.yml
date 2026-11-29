@@ -37,17 +37,23 @@ jobs:
           cp out/arch/arm64/boot/{Image,Image.gz,Image.gz-dtb} artifacts/
           cp out/.config artifacts/kernel.config
           cp out/ksu-version.txt artifacts/ksu-version.txt
+          cp out/kernel-capabilities.json artifacts/kernel-capabilities.json
           gzip -t artifacts/Image.gz
           test -s artifacts/Image.gz-dtb
-      - name: Repackage verified previous AnyKernel3 installer
+      - name: Attempt verified AnyKernel3 repack
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/a20s-ak3-template"
           gh release download a20s-kernel-46301253239-1 --pattern A20s-KSU-3.4.0-AnyKernel3.zip --dir "$RUNNER_TEMP/a20s-ak3-template"
-          python3 scripts/a20s/repack-anykernel.py "$RUNNER_TEMP/a20s-ak3-template/A20s-KSU-3.4.0-AnyKernel3.zip" artifacts
+          if python3 scripts/a20s/repack-anykernel.py "$RUNNER_TEMP/a20s-ak3-template/A20s-KSU-3.4.0-AnyKernel3.zip" artifacts; then
+            echo "Verified AnyKernel3 installer generated; device boot untested." > artifacts/installer-status.txt
+          else
+            rm -f artifacts/A20s-KSU-3.4.0-AnyKernel3.zip
+            echo "Installer withheld: previous template kernel identity did not validate. Raw build only; do not flash raw Image as boot.img." > artifacts/installer-status.txt
+          fi
           cd artifacts
-          sha256sum Image Image.gz Image.gz-dtb kernel.config ksu-version.txt A20s-KSU-3.4.0-AnyKernel3.zip > SHA256SUMS
+          sha256sum * > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: A20s-kernel
@@ -56,4 +62,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s GSI kernel ${GITHUB_SHA:0:8}" --notes "Raw ARM64 kernel build for Galaxy A20s GSI bring-up. KernelSU-Next v3.4.0-legacy (33294), verified compile flags and linked version tag, initial manager discovery at boot completion. SELinux permissive. SM-A207F/M boot has not been tested. Raw kernel payloads and an AnyKernel3 installer are included. The installer reuses the checksum-verified previous package and changes only the kernel payload. Flashing and boot remain untested. Use official 3.4.0 manager build 33294; runtime detection not verified."
+          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s GSI kernel ${GITHUB_SHA:0:8}" --notes "Raw ARM64 kernel build for Galaxy A20s GSI bring-up. KernelSU-Next v3.4.0-legacy (33294), verified compile flags and linked version tag, initial manager discovery at boot completion. SELinux permissive. SM-A207F/M boot has not been tested. Raw kernel payloads are included. AnyKernel3 is included only if the previous payload identity validates; see installer-status.txt. Raw Image is not a boot.img. Flashing and boot remain untested. Use official 3.4.0 manager build 33294; runtime detection not verified."

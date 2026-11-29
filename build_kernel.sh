@@ -44,7 +44,7 @@ case "${SELINUX_BRINGUP:-1}" in
      grep -Fxq '# CONFIG_SECURITY_SELINUX_GSI_PERMISSIVE is not set' "$out/.config" ;;
   *) echo "SELINUX_BRINGUP must be 0 or 1" >&2; exit 2 ;;
 esac
-for symbol in SECURITY_SELINUX SECURITY_SELINUX_DEVELOP OVERLAY_FS TMPFS TMPFS_POSIX_ACL TMPFS_XATTR BPF BPF_SYSCALL BPF_JIT CGROUP_BPF NETFILTER_XT_MATCH_BPF NET_CLS_BPF NET_ACT_BPF; do
+for symbol in SECURITY_SELINUX SECURITY_SELINUX_DEVELOP OVERLAY_FS TMPFS TMPFS_POSIX_ACL TMPFS_XATTR BPF BPF_SYSCALL BPF_JIT CGROUP_BPF NETFILTER_XT_MATCH_BPF NET_CLS_BPF NET_ACT_BPF ANDROID_BINDER_IPC ASHMEM PSI MEMCG CGROUPS CGROUP_PIDS SECCOMP SECCOMP_FILTER EXT4_FS EXT4_FS_SECURITY EXT4_FS_POSIX_ACL FS_ENCRYPTION DM_CRYPT ION ION_MSM SYNC_FILE USB_CONFIGFS USB_CONFIGFS_F_FS USB_CONFIGFS_F_MTP USB_CONFIGFS_F_PTP COMPAT; do
   grep -Fxq "CONFIG_$symbol=y" "$out/.config" || { echo "Missing CONFIG_$symbol" >&2; exit 1; }
 done
 for symbol in SECURITY_DEFEX UH UH_RKP UH_LKMAUTH RKP RKP_CFP RKP_KDP SECURITY_DSMS PROCA FIVE ALWAYS_ENFORCE; do
@@ -53,6 +53,8 @@ for symbol in SECURITY_DEFEX UH UH_RKP UH_LKMAUTH RKP RKP_CFP RKP_KDP SECURITY_D
     exit 1
   fi
 done
+grep -Fxq 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"' "$out/.config"
+python3 scripts/a20s/kernel-capabilities.py "$out/.config" "$out/kernel-capabilities.json"
 if (( check_only )); then
   echo "Verified A20s kernel configuration: $out/.config"
   exit 0
@@ -77,5 +79,5 @@ LC_ALL=C strings "$out/vmlinux" > "$out/ksu-strings.txt"
 grep -Fxq v3.4.0-legacy "$out/ksu-strings.txt"
 grep -Eq -- "-DKSU_VERSION=33294([[:space:]]|$)" "$out/drivers/kernelsu/supercall/.dispatch.o.cmd"
 rm -f "$out/ksu-symbols.txt" "$out/ksu-strings.txt"
-printf 'KernelSU-Next v3.4.0-legacy (33294)\\n' > "$out/ksu-version.txt"
+printf 'KernelSU-Next v3.4.0-legacy (33294)\n' > "$out/ksu-version.txt"
 echo "Kernel image: $out/arch/arm64/boot/Image"
