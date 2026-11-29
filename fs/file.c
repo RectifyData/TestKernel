@@ -24,7 +24,6 @@
 #include <linux/rcupdate.h>
 #include <linux/close_range.h>
 #include <linux/workqueue.h>
-#include <linux/close_range.h>
 
 unsigned int sysctl_nr_open __read_mostly = 1024*1024;
 unsigned int sysctl_nr_open_min = BITS_PER_LONG;
@@ -787,69 +786,6 @@ int __close_range(unsigned fd, unsigned max_fd, unsigned int flags)
 		put_files_struct(fds);
 	}
 
-	return 0;
-}
-
-/*
- * close_range, adapted from the upstream and sdm670 4.9 implementation.
- * This tree's dup_fd() uses the older int *error ABI. Keep its full-copy
- * semantics rather than importing unrelated fdtable optimisations.
- */
-int __close_range(unsigned int fd, unsigned int max_fd, unsigned int flags)
-{
-	struct files_struct *files = current->files, *old = NULL;
-	struct fdtable *fdt;
-	unsigned int limit;
-	int err;
-
-	if (flags & ~(CLOSE_RANGE_UNSHARE | CLOSE_RANGE_CLOEXEC) ||
-	    fd > max_fd)
-		return -EINVAL;
-
-	if ((flags & CLOSE_RANGE_UNSHARE) &&
-	    atomic_read(&files->count) > 1) {
-		old = files;
-		files = dup_fd(old, &err);
-		if (!files)
-			return err;
-	}
-
-	spin_lock(&files->file_lock);
-	fdt = files_fdtable(files);
-	limit = min(max_fd, fdt->max_fds - 1);
-	if (flags & CLOSE_RANGE_CLOEXEC) {
-		if (fd <= limit)
-			bitmap_set(fdt->close_on_exec, fd, limit - fd + 1);
-		spin_unlock(&files->file_lock);
-	} else {
-		while (fd <= limit) {
-			struct file *file;
-
-			fdt = files_fdtable(files);
-			fd = find_next_bit(fdt->open_fds, limit + 1, fd);
-			if (fd > limit)
-				break;
-			file = fdt->fd[fd];
-			if (file) {
-				rcu_assign_pointer(fdt->fd[fd], NULL);
-				__clear_close_on_exec(fd, fdt);
-				__put_unused_fd(files, fd);
-				spin_unlock(&files->file_lock);
-				filp_close(file, files);
-				cond_resched();
-				spin_lock(&files->file_lock);
-			}
-			fd++;
-		}
-		spin_unlock(&files->file_lock);
-	}
-
-	if (old) {
-		task_lock(current);
-		current->files = files;
-		task_unlock(current);
-		put_files_struct(old);
-	}
 	return 0;
 }
 

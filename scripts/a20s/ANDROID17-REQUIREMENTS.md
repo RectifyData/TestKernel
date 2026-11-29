@@ -53,3 +53,9 @@ The complete donor fscrypt software core (policy v1/v2, HKDF, keyring, key setup
 
 ## Consolidated main
 All three review branches (including the Actions-created complete ext4/F2FS source snapshot) are incorporated via merge parent 4850ec5f9b20d807386b4e57b0f1dcacc440158b. Main remains experimental; prior source merge had unresolved conflicts and none of the integrated kernels have completed device testing. This profile disables Qualcomm PFK/ICE and must NOT be flashed over existing hardware-encrypted userdata. Latest upstream KernelSU-Next Legacy is pinned at e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, with version derived from full git history using upstream formula. Build entry point executable bit restored. Compile-only prerelease policy; no automatic flashable installer until validated. Branch cleanup checks ancestry and exact reviewed tips before removing branches.
+
+## Code audit: post-consolidation
+- Fixed the recursive kernel fscrypt UAPI include exposed by asm-offsets compilation. Kernel consumers now explicitly include the UAPI header; installed userspace headers retain the normal include path.
+- Removed the duplicate close_range implementation with obsolete dup_fd(int *error) calling convention and duplicate fdtable declaration; retained the donor implementation and matching fd_range ABI.
+- Reject NULL ION DMA-buffer exports before fd installation.
+- The networking donor replaces Samsung Knox NPA sockopt IDs 55/56/58 with standard Linux meanings. Legacy vendor compatibility is unresolved; test with the actual vendor and do not claim all stock HALs work. Hardware-encrypted userdata is not supported by this experimental profile. No hardware or full eBPF functionality certification.

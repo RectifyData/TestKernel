@@ -84,8 +84,8 @@ static long heap_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		return handle ? PTR_ERR(handle) : -ENOMEM;
 	dmabuf = ion_share_dma_buf(client->ion, handle);
 	ion_free(client->ion, handle);
-	if (IS_ERR(dmabuf))
-		return PTR_ERR(dmabuf);
+	if (IS_ERR_OR_NULL(dmabuf))
+		return dmabuf ? PTR_ERR(dmabuf) : -ENOMEM;
 	fd = get_unused_fd_flags(data.fd_flags);
 	if (fd < 0) {
 		dma_buf_put(dmabuf);

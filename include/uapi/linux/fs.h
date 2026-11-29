@@ -251,7 +251,11 @@ struct fsxattr {
 #define FS_IOC_FSGETXATTR		_IOR ('X', 31, struct fsxattr)
 #define FS_IOC_FSSETXATTR		_IOW ('X', 32, struct fsxattr)
 
+#ifdef __KERNEL__
+#include <uapi/linux/fscrypt.h>
+#else
 #include <linux/fscrypt.h>
+#endif
 
 /* Legacy in-kernel aliases for unconverted vendor sources. */
 #ifdef __KERNEL__
