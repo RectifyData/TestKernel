@@ -29,3 +29,6 @@ Runtime verification: baseline with OC disabled, capture dmesg/logcat/pstore, co
 
 ## close_range follow-up
 Native and compat syscall 436 now implement inclusive closing, CLOEXEC and UNSHARE with the existing 4.9 dup_fd ABI. The file table is locked while selecting/removing entries, and file release happens outside the spinlock. No modern fdtable signature replacement. Build and device tests pending.
+
+## EROFS source import
+Full 4.9-adapted EROFS driver and tracepoints imported from https://github.com/anton-scholten/android_kernel_samsung_sdm670/commit/230ccf8e8e63fd4bf58a2d4d0f28fff16af7a4b8 (ExyHyperBrick series with Tab S5e compatibility fixes). Original license notices and file contents retained; minimal atomic helpers and local build wiring added. Enables LZ4, xattrs, ACLs and security labels; max compressed cluster 64 pages. Newer incompatible EROFS features may still be rejected. A20s compile and mount tests not yet verified.

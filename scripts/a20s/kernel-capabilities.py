@@ -23,6 +23,7 @@ report={"kernel_version":".".join(re.search(r"^"+k+r"\s*=\s*(\d+)",source("Makef
 "fscrypt_modern_key_ioctl_header": "FS_IOC_ADD_ENCRYPTION_KEY" in source("include/uapi/linux/fs.h"),
 "epoll_pwait2_source": all("epoll_pwait2" in source(p) for p in ("fs/eventpoll.c","arch/arm64/include/asm/unistd32.h","include/uapi/asm-generic/unistd.h")),
 "close_range_source": all("close_range" in source(p) for p in ("fs/file.c","fs/open.c","arch/arm64/include/asm/unistd32.h","include/uapi/asm-generic/unistd.h")),
+"erofs_configured":enabled("EROFS_FS"),
 "runtime_tested":False,"android17_boot_verified":False,"note":"Header token presence does not prove syscall or HAL behavior. Missing tokens identify backport candidates, not necessarily boot blockers."}
 Path(sys.argv[2]).write_text(json.dumps(report,indent=2)+"\n")
 print(json.dumps(report,indent=2))
