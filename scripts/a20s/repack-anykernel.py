@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Update the previously published A20s AnyKernel3 installer without changing its flash logic."""
+from copy import copy
 import hashlib
 import sys
 import zipfile
@@ -30,7 +31,7 @@ def main():
         with zipfile.ZipFile(out, "x") as new:
             new.comment = old.comment
             for x in entries:
-                new.writestr(x, new_payload if x.filename == name else old.read(x))
+                new.writestr(copy(x), new_payload if x.filename == name else old.read(x))
         with zipfile.ZipFile(out) as new:
             if new.testzip() is not None or new.namelist() != names:
                 raise RuntimeError("ZIP integrity or member list failure")
