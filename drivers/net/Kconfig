@@ -24,6 +24,7 @@ menuconfig NETDEVICES
 # All the following symbols are dependent on NETDEVICES - do not repeat
 # that for each of the symbols.
 if NETDEVICES
+source "drivers/net/wireguard/Kconfig"
 
 config MII
 	tristate

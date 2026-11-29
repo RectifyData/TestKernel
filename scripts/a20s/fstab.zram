@@ -1,0 +1,4 @@
+# Android vendor fstab entry. Replace the existing zram0 entry when assembling
+# the boot or vendor image. Android init's swapon_all initializes the capacity.
+# 1536 MiB works with either RAM variant. For 2048 MiB use zramsize=2147483648.
+/dev/block/zram0 none swap defaults zramsize=1610612736

@@ -56,6 +56,7 @@ struct bpf_map {
 	atomic_t refcnt;
 	atomic_t usercnt;
 	struct work_struct work;
+	char name[BPF_OBJ_NAME_LEN];
 #ifdef CONFIG_SECURITY
 	void *security;
 #endif
@@ -185,6 +186,7 @@ struct bpf_prog_type_list {
 };
 
 struct bpf_prog_aux {
+	char name[BPF_OBJ_NAME_LEN];
 	atomic_t refcnt;
 	u32 used_map_cnt;
 	u32 max_ctx_offset;

@@ -1694,12 +1694,12 @@ static int do_execveat_common(int fd, struct filename *filename,
 	struct files_struct *displaced;
 	int retval;
 
+	if (IS_ERR(filename))
+		return PTR_ERR(filename);
 #ifdef CONFIG_KSU_MANUAL_HOOK
 	ksu_handle_execveat_ksud(&fd, &filename, &argv, &envp, &flags);
 	ksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);
 #endif
-	if (IS_ERR(filename))
-		return PTR_ERR(filename);
 
 	/*
 	 * We move the actual failure in case of RLIMIT_NPROC excess from

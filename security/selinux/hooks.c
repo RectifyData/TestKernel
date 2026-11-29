@@ -136,7 +136,8 @@ static int __init enforcing_setup(char *str)
 #ifdef CONFIG_ALWAYS_ENFORCE
 		selinux_enforcing = 1;
 #else
-		selinux_enforcing = enforcing ? 1 : 0;
+		selinux_enforcing = enforcing &&
+			!IS_ENABLED(CONFIG_SECURITY_SELINUX_GSI_PERMISSIVE);
 #endif
 // ] SEC_SELINUX_PORTING_COMMON
 	return 1;

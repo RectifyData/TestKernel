@@ -99,3 +99,11 @@ config SECURITY_SELINUX_CHECKREQPROT_VALUE
 	  via /selinux/checkreqprot if authorized by policy.
 
 	  If you are unsure how to answer this question, answer 0.
+
+config SECURITY_SELINUX_GSI_PERMISSIVE
+	bool "Keep SELinux permissive during A20s GSI bring-up"
+	depends on SECURITY_SELINUX_DEVELOP && !ALWAYS_ENFORCE
+	default n
+	help
+	  Keep AVC auditing active and reject transitions into enforcing mode.
+	  For bring-up with a matching permissive Android init configuration.
