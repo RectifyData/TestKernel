@@ -59,3 +59,6 @@ All three review branches (including the Actions-created complete ext4/F2FS sour
 - Removed the duplicate close_range implementation with obsolete dup_fd(int *error) calling convention and duplicate fdtable declaration; retained the donor implementation and matching fd_range ABI.
 - Reject NULL ION DMA-buffer exports before fd installation.
 - The networking donor replaces Samsung Knox NPA sockopt IDs 55/56/58 with standard Linux meanings. Legacy vendor compatibility is unresolved; test with the actual vendor and do not claim all stock HALs work. Hardware-encrypted userdata is not supported by this experimental profile. No hardware or full eBPF functionality certification.
+
+## Follow-up compiler diagnostics
+Restored Samsung's original reserved-memory accounting declarations from the known buildable A20s commit, matching existing mm/memblock.c definitions. Guarded the architecture kprobe_fault_handler declaration when only uprobes are enabled; the generic disabled-kprobes stub remains authoritative. No change to manual KernelSU hook mode.
