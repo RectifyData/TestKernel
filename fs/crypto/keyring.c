@@ -643,6 +643,14 @@ int fscrypt_ioctl_add_key(struct file *filp, void __user *_uarg)
 	if (memchr_inv(arg.__reserved, 0, sizeof(arg.__reserved)))
 		return -EINVAL;
 
+	/* This software-only backport does not unwrap hardware keys.
+	 * Never silently interpret a wrapped key as raw key material.
+	 */
+	if (arg.__flags & ~__FSCRYPT_ADD_KEY_FLAG_HW_WRAPPED)
+		return -EINVAL;
+	if (arg.__flags & __FSCRYPT_ADD_KEY_FLAG_HW_WRAPPED)
+		return -EOPNOTSUPP;
+
 	/*
 	 * Only root can add keys that are identified by an arbitrary descriptor
 	 * rather than by a cryptographic hash --- since otherwise a malicious

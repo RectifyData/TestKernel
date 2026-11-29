@@ -866,12 +866,20 @@ void rebuild_sched_domains(void)
 static int update_cpus_allowed(struct cpuset *cs, struct task_struct *p,
 			       const struct cpumask *new_mask)
 {
+	cpumask_t requested;
 	int ret;
 
+	/* A requested mask may include CPUs excluded by a parent's
+	 * effective mask or by CPU hotplug. Never restore those CPUs.
+	 * Keep the original request for later cpuset expansion.
+	 */
 	if (cpumask_subset(&p->cpus_requested, cs->cpus_requested)) {
-		ret = set_cpus_allowed_ptr(p, &p->cpus_requested);
-		if (!ret)
-			return ret;
+		cpumask_and(&requested, &p->cpus_requested, new_mask);
+		if (!cpumask_empty(&requested)) {
+			ret = set_cpus_allowed_ptr(p, &requested);
+			if (!ret)
+				return ret;
+		}
 	}
 
 	return set_cpus_allowed_ptr(p, new_mask);

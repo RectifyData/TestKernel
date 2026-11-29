@@ -4814,6 +4814,12 @@ static int binder_thread_release(struct binder_proc *proc,
 
 		if (t->to_thread == thread) {
 			thread->proc->outstanding_txns--;
+			/* This is the other transaction-count decrement path.
+			 * Wake a freezer waiting for the final transaction.
+			 */
+			if (!thread->proc->outstanding_txns &&
+			    thread->proc->is_frozen)
+				wake_up_interruptible_all(&thread->proc->freeze_wait);
 			t->to_proc = NULL;
 			t->to_thread = NULL;
 			if (t->buffer) {
@@ -5100,7 +5106,7 @@ static int binder_ioctl_freeze(struct binder_freeze_info *info,
 	if (info->timeout_ms > 0)
 		ret = wait_event_interruptible_timeout(
 			target_proc->freeze_wait,
-			(!target_proc->outstanding_txns),
+			(!READ_ONCE(target_proc->outstanding_txns)),
 			msecs_to_jiffies(info->timeout_ms));
 
 	/* Check pending transactions that wait for reply */
@@ -5281,11 +5287,14 @@ static long binder_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		break;
 	}
 	case BINDER_SET_SYSTEM_SERVER_PID: {
-		if (copy_from_user(&system_server_pid, ubuf,
-					sizeof(system_server_pid))) {
-			ret = -EINVAL;
+		int pid;
+
+		/* Do not partially overwrite the shared PID on usercopy fault. */
+		if (copy_from_user(&pid, ubuf, sizeof(pid))) {
+			ret = -EFAULT;
 			goto err;
 		}
+		WRITE_ONCE(system_server_pid, pid);
 		break;
 	}
 	case BINDER_FREEZE: {

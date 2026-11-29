@@ -62,3 +62,10 @@ All three review branches (including the Actions-created complete ext4/F2FS sour
 
 ## Follow-up compiler diagnostics
 Restored Samsung's original reserved-memory accounting declarations from the known buildable A20s commit, matching existing mm/memblock.c definitions. Guarded the architecture kprobe_fault_handler declaration when only uprobes are enabled; the generic disabled-kprobes stub remains authoritative. No change to manual KernelSU hook mode.
+
+## Runtime source audit
+- cpuset: intersect saved task affinity with the destination effective/online mask before attempting restoration; preserve original requested mask. Prevents selecting CPUs outside parent cpuset on hierarchy change or hotplug.
+- Binder: wake freeze_wait when thread teardown drains the final outstanding transaction; READ_ONCE in wait predicate. The legacy Samsung PID ioctl copies into a local variable first to avoid partially changing the global on a failed copy_from_user. Multi-context freeze atomicity and privilege checks still need platform validation.
+- fscrypt: reject unsupported wrapped-key requests explicitly (EOPNOTSUPP) and unknown flag bits (EINVAL). Existing ICE/PFK encrypted data is NOT supported, and software v2 policy must be exercised on a disposable test filesystem only.
+- DMA heap: source audit checked ref handoff from ION handle to dma_buf and fd error cleanup; device cache-coherency and vendor permissions untested.
+- EROFS, BPF, FUSE, scheduler, Binder, encryption and thermal behaviour are not device-certified. No hardware runtime measurements performed. See RUNTIME-AUDIT.md and runtime-smoke.sh.
