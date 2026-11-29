@@ -22,3 +22,7 @@ This is a boot-oriented legacy adaptation, not Android 17 CDD/GKI compliance. Ke
 Sources: https://dev.to/gde/android-16-on-a-49-kernel-lineageos-232-on-the-pixel-3a-5e79 ; https://dev.to/gde/android-17-on-a-49-kernel-lineageos-240-on-the-pixel-3a-1mok ; https://source.android.com/docs/compatibility/17/android-17-cdd ; https://source.android.com/docs/core/architecture/kernel/android-common . Other devices' results are not A20s boot evidence.
 
 Runtime verification: baseline with OC disabled, capture dmesg/logcat/pstore, confirm sys.boot_completed, test cpuset mount in isolated namespace (do not remount active Android hierarchy), test-wipeonfork.c, networking, encryption, calls and camera. Never format data just to exercise a new encryption implementation. Build success does not prove boot success.
+
+## Follow-up syscall backport
+- `epoll_pwait2` (441) for native ARM64 and ARM32 compat, using fixed-width seconds/nanoseconds and the existing high-resolution wait path. Existing epoll_wait/pwait millisecond callers retained, invalid timeout rejected, NULL waits indefinitely. Adaptation of Linux 5.11 epoll work (58169a52ebc9a733aeb5bea857bc5daa71a301bb), runtime not tested.
+- A closer candidate for remaining large migrations: https://github.com/anton-scholten/lineageos-galaxy-tab-s5e documents a 4.9 Samsung Qualcomm port using ~2450 ExyHyperBrick eBPF patches and EROFS. Port the generic commits with provenance and resolve conflicts instead of replacing A20s hardware code; still requires userspace encryption work.

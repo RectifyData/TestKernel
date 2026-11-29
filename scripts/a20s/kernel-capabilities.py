@@ -21,6 +21,7 @@ report={"kernel_version":".".join(re.search(r"^"+k+r"\s*=\s*(\d+)",source("Makef
 "netlink_xperm_legacy_parse_only": "AVTAB_XPERMS_NLMSG" in source("security/selinux/ss/avtab.c"),
 "capability_query_compat_only": "arg2 >= 38 && arg2 <= 40" in source("security/commoncap.c"),
 "fscrypt_modern_key_ioctl_header": "FS_IOC_ADD_ENCRYPTION_KEY" in source("include/uapi/linux/fs.h"),
+"epoll_pwait2_source": all("epoll_pwait2" in source(p) for p in ("fs/eventpoll.c","arch/arm64/include/asm/unistd32.h","include/uapi/asm-generic/unistd.h")),
 "runtime_tested":False,"android17_boot_verified":False,"note":"Header token presence does not prove syscall or HAL behavior. Missing tokens identify backport candidates, not necessarily boot blockers."}
 Path(sys.argv[2]).write_text(json.dumps(report,indent=2)+"\n")
 print(json.dumps(report,indent=2))
