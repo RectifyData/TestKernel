@@ -27,6 +27,12 @@ jobs:
           git -C "$tc" checkout --detach FETCH_HEAD
           sed -i '1s|^#!/usr/bin/python$|#!/usr/bin/env python3|' "$tc/bin/aarch64-linux-android-gcc"
           echo "CROSS_COMPILE=$tc/bin/aarch64-linux-android-" >> "$GITHUB_ENV"
+      - name: Validate syscall test harnesses on runner (not device)
+        run: |
+          cc -Wall -Wextra -Werror scripts/a20s/test-epoll-pwait2.c -o /tmp/test-epoll-pwait2
+          cc -Wall -Wextra -Werror scripts/a20s/test-wipeonfork.c -o /tmp/test-wipeonfork
+          /tmp/test-epoll-pwait2
+          /tmp/test-wipeonfork
       - name: Compile kernel
         env:
           HOSTCFLAGS: -fcommon
@@ -38,6 +44,7 @@ jobs:
           cp out/.config artifacts/kernel.config
           cp out/ksu-version.txt artifacts/ksu-version.txt
           cp out/kernel-capabilities.json artifacts/kernel-capabilities.json
+          cp scripts/a20s/{ANDROID17-REQUIREMENTS.md,test-epoll-pwait2.c,test-wipeonfork.c,clock-report.sh} artifacts/
           gzip -t artifacts/Image.gz
           test -s artifacts/Image.gz-dtb
       - name: Attempt verified AnyKernel3 repack
