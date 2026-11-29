@@ -24,6 +24,8 @@ report={"kernel_version":".".join(re.search(r"^"+k+r"\s*=\s*(\d+)",source("Makef
 "epoll_pwait2_source": all("epoll_pwait2" in source(p) for p in ("fs/eventpoll.c","arch/arm64/include/asm/unistd32.h","include/uapi/asm-generic/unistd.h")),
 "close_range_source": all("close_range" in source(p) for p in ("fs/file.c","fs/open.c","arch/arm64/include/asm/unistd32.h","include/uapi/asm-generic/unistd.h")),
 "erofs_configured":enabled("EROFS_FS"),
+"experimental_review_config":{x:enabled(x) for x in ("FUSE_BPF","UCLAMP_TASK","UCLAMP_TASK_GROUP","USERFAULTFD","ANDROID_BINDERFS","A20S_ION_DMA_HEAPS","BPF_EVENTS")},
+"ion_dma_heap_bridge_source":(root/"drivers/dma-buf/a20s-ion-heaps.c").exists(),
 "runtime_tested":False,"android17_boot_verified":False,"note":"Header token presence does not prove syscall or HAL behavior. Missing tokens identify backport candidates, not necessarily boot blockers."}
 Path(sys.argv[2]).write_text(json.dumps(report,indent=2)+"\n")
 print(json.dumps(report,indent=2))
