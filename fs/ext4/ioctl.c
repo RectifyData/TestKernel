@@ -1017,7 +1017,7 @@ resizefs_out:
 		if (!ext4_has_feature_encrypt(sb))
 			return -EOPNOTSUPP;
 		return fscrypt_ioctl_get_policy(filp, (void __user *)arg);
-#ifdef CONFIG_FS_ENCRYPTION_INLINE_CRYPT
+#ifdef CONFIG_FS_ENCRYPTION
 	case FS_IOC_GET_ENCRYPTION_POLICY_EX:
 		if (!ext4_has_feature_encrypt(sb))
 			return -EOPNOTSUPP;
@@ -1184,7 +1184,7 @@ long ext4_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	case EXT4_IOC_SET_ENCRYPTION_POLICY:
 	case EXT4_IOC_GET_ENCRYPTION_PWSALT:
 	case EXT4_IOC_GET_ENCRYPTION_POLICY:
-#ifdef CONFIG_FS_ENCRYPTION_INLINE_CRYPT
+#ifdef CONFIG_FS_ENCRYPTION
 	case FS_IOC_GET_ENCRYPTION_POLICY_EX:
 	case FS_IOC_ADD_ENCRYPTION_KEY:
 	case FS_IOC_REMOVE_ENCRYPTION_KEY:

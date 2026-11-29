@@ -2419,7 +2419,7 @@ out_err:
 	return err;
 }
 
-#ifdef CONFIG_FS_ENCRYPTION_INLINE_CRYPT
+#ifdef CONFIG_FS_ENCRYPTION
 static int f2fs_ioc_get_encryption_policy_ex(struct file *filp,
 					     unsigned long arg)
 {
@@ -3746,7 +3746,7 @@ long f2fs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		return f2fs_ioc_get_encryption_policy(filp, arg);
 	case F2FS_IOC_GET_ENCRYPTION_PWSALT:
 		return f2fs_ioc_get_encryption_pwsalt(filp, arg);
-#ifdef CONFIG_FS_ENCRYPTION_INLINE_CRYPT
+#ifdef CONFIG_FS_ENCRYPTION
 	case FS_IOC_GET_ENCRYPTION_POLICY_EX:
 		return f2fs_ioc_get_encryption_policy_ex(filp, arg);
 	case FS_IOC_ADD_ENCRYPTION_KEY:
@@ -3938,7 +3938,7 @@ long f2fs_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	case F2FS_IOC_SET_ENCRYPTION_POLICY:
 	case F2FS_IOC_GET_ENCRYPTION_PWSALT:
 	case F2FS_IOC_GET_ENCRYPTION_POLICY:
-#ifdef CONFIG_FS_ENCRYPTION_INLINE_CRYPT
+#ifdef CONFIG_FS_ENCRYPTION
 	case FS_IOC_GET_ENCRYPTION_POLICY_EX:
 	case FS_IOC_ADD_ENCRYPTION_KEY:
 	case FS_IOC_REMOVE_ENCRYPTION_KEY:

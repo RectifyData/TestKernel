@@ -79,7 +79,9 @@ command -v "$dtc" >/dev/null || { echo "Missing DTC: $dtc" >&2; exit 1; }
 python3 scripts/a20s/prepare-ksu-legacy.py KernelSU-Next
 make "${args[@]}" security/selinux/
 make -j"$jobs" "${args[@]}" drivers/kernelsu/ KSU_VERSION_OVERRIDE="$KSU_VERSION_OVERRIDE" KSU_VERSION_TAG_OVERRIDE="$KSU_VERSION_TAG_OVERRIDE"
-make -j"$jobs" "${args[@]}" KSU_VERSION_OVERRIDE="$KSU_VERSION_OVERRIDE" KSU_VERSION_TAG_OVERRIDE="$KSU_VERSION_TAG_OVERRIDE"
+# Keep compiling independent translation units after failures to collect all diagnostics.
+# A nonzero make exit still prevents packaging and publishing.
+make -k -j"$jobs" "${args[@]}" KSU_VERSION_OVERRIDE="$KSU_VERSION_OVERRIDE" KSU_VERSION_TAG_OVERRIDE="$KSU_VERSION_TAG_OVERRIDE"
 test -s "$out/arch/arm64/boot/Image"
 # Confirm the linked kernel, not merely its Makefile output.
 "${cross}nm" "$out/vmlinux" > "$out/ksu-symbols.txt"

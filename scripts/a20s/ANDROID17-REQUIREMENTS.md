@@ -69,3 +69,6 @@ Restored Samsung's original reserved-memory accounting declarations from the kno
 - fscrypt: reject unsupported wrapped-key requests explicitly (EOPNOTSUPP) and unknown flag bits (EINVAL). Existing ICE/PFK encrypted data is NOT supported, and software v2 policy must be exercised on a disposable test filesystem only.
 - DMA heap: source audit checked ref handoff from ION handle to dma_buf and fd error cleanup; device cache-coherency and vendor permissions untested.
 - EROFS, BPF, FUSE, scheduler, Binder, encryption and thermal behaviour are not device-certified. No hardware runtime measurements performed. See RUNTIME-AUDIT.md and runtime-smoke.sh.
+
+## Syntax audit pass
+The fork/futex/HugeTLB declarations were repaired in the preceding commit. The ext4 and F2FS donor guarded software key ioctls with the inline-hardware-crypto option, which the A20s profile deliberately disables. Guards now use FS_ENCRYPTION instead, including compat dispatch. CI checks shell/Python syntax and selected source invariants before compiling, and uses make -k to collect independent compiler failures in one run. A grouped diagnostics artifact is uploaded even on failed builds. These checks are not an exhaustive C syntax proof; the full ARM64 build must succeed.

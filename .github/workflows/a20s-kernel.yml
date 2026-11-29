@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: a20s-kernel-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -27,6 +31,14 @@ jobs:
           git -C "$tc" checkout --detach FETCH_HEAD
           sed -i '1s|^#!/usr/bin/python$|#!/usr/bin/env python3|' "$tc/bin/aarch64-linux-android-gcc"
           echo "CROSS_COMPILE=$tc/bin/aarch64-linux-android-" >> "$GITHUB_ENV"
+      - name: Syntax and integration preflight
+        run: |
+          bash -n build_kernel.sh
+          bash -n scripts/a20s/import-android17-backports.sh
+          sh -n scripts/a20s/clock-report.sh
+          sh -n scripts/a20s/runtime-smoke.sh
+          python3 -m py_compile scripts/a20s/*.py
+          python3 scripts/a20s/syntax-audit.py
       - name: Validate syscall test harnesses on runner (not device)
         run: |
           cc -Wall -Wextra -Werror scripts/a20s/test-epoll-pwait2.c -o /tmp/test-epoll-pwait2
@@ -63,6 +75,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s Android 17 experimental ${GITHUB_SHA:0:8}" --notes "COMPILE ONLY. DO NOT FLASH. Integrated donor source remains untested; legacy hardware-encrypted userdata is unsupported. No installer included. See ksu-version.txt for exact upstream Legacy version and commit."
+      - name: Summarize compiler diagnostics
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/a20s-build.log" ]; then
+            python3 scripts/a20s/syntax-audit.py --log "$RUNNER_TEMP/a20s-build.log" > "$RUNNER_TEMP/a20s-compiler-errors.txt"
+            cat "$RUNNER_TEMP/a20s-compiler-errors.txt"
+          fi
       - name: Upload build failure diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -70,6 +89,7 @@ jobs:
           name: a20s-build-diagnostics
           path: |
             ${{ runner.temp }}/a20s-build.log
+            ${{ runner.temp }}/a20s-compiler-errors.txt
             out/.config
             out/kernel-capabilities.json
           include-hidden-files: true
