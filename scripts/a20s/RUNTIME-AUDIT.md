@@ -30,3 +30,9 @@ This is an observation script, not an exhaustive functional test.
    the only copy of encrypted userdata.
 4. Binder, BPF, FUSE, DMA, cpuset and vendor HAL regression tests.
 5. Stock-frequency stability and enforcing SELinux with matching policy.
+
+## Second source audit: process lifecycle
+- Restore the original A20s robust futex exit/exec cleanup and fresh-child PI state initialization. The imported fork.c expected a newer futex lifecycle API while this tree retains legacy futex.c and mm_release callers. Do not replace cleanup with no-op compatibility stubs.
+- Initialize per-mm HugeTLB usage to zero rather than copying a parent's accounting; use a no-op only when HugeTLB is not compiled in.
+- CLONE_PIDFD now reserves a descriptor and holds an unpublished file reference until task creation commits. Failed fork releases that reservation and file instead of closing a published descriptor number that a concurrent thread could have closed and reused.
+- Audit limitations: robust owner-death, PI futex contention, fork/exec, pidfd fault injection and concurrent descriptor reuse still require real target execution. Userfaultfd failed-fork event handling remains a review item. No runtime test pass claimed.
