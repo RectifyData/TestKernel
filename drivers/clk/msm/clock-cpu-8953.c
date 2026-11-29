@@ -862,7 +862,7 @@ static unsigned long pwrcl_boot_rate = 883200000;
 static bool a20s_oc;
 static int __init a20s_oc_setup(char *str)
 {
-	a20s_oc = str && !strcmp(str, "1");
+	a20s_oc = str && (!strcmp(str, "1") || !strcmp(str, "1843200"));
 	return 1;
 }
 __setup("a20s.oc=", a20s_oc_setup);
