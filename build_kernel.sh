@@ -38,7 +38,14 @@ case "${GSI_PROFILE:-1}" in
      make "${args[@]}" olddefconfig
      while IFS= read -r setting; do
        [[ "$setting" == CONFIG_*=* || "$setting" == "# CONFIG_"*" is not set" ]] || continue
-       grep -Fxq "$setting" "$out/.config" || { echo "Missing GSI config: $setting" >&2; exit 1; }
+       if [[ "$setting" =~ ^#\ CONFIG_([A-Za-z0-9_]+)\ is\ not\ set$ ]]; then
+         # Kconfig may omit disabled symbols when dependencies are absent.
+         if grep -Eq "^CONFIG_${BASH_REMATCH[1]}=" "$out/.config"; then
+           echo "Unexpected enabled GSI config: $setting" >&2; exit 1
+         fi
+       else
+         grep -Fxq "$setting" "$out/.config" || { echo "Missing GSI config: $setting" >&2; exit 1; }
+       fi
      done < arch/arm64/configs/a20s_gsi.config ;;
   *) echo "GSI_PROFILE must be 0 or 1" >&2; exit 2 ;;
 esac
