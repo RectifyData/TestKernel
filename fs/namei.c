@@ -124,7 +124,21 @@
  * PATH_MAX includes the nul terminator --RR.
  */
 
-#define EMBEDDED_NAME_MAX	(PATH_MAX - offsetof(struct filename, iname))
+/*
+ * exynos9810: keep embedded filename usercopy away from page end.
+ *
+ * This 4.9 tree lacks kmem_cache_create_usercopy(), and names_cache can be
+ * treated like a generic kmalloc-4096 object by hardened usercopy. Copying
+ * PATH_MAX - offsetof(struct filename, iname) bytes into the embedded ->iname
+ * tail then trips:
+ *
+ *   usercopy: kernel memory overwrite attempt detected to 'kmalloc-4096'
+ *
+ * Keep short names embedded, but force long paths into the existing fallback
+ * path, where the full pathname is copied at the start of the names_cache
+ * allocation instead of near the end of the object.
+ */
+#define EMBEDDED_NAME_MAX	1024
 
 struct filename *
 getname_flags(const char __user *filename, int flags, int *empty)
@@ -3048,6 +3062,27 @@ int vfs_create(struct inode *dir, struct dentry *dentry, umode_t mode,
 	return vfs_create2(NULL, dir, dentry, mode, want_excl);
 }
 EXPORT_SYMBOL(vfs_create);
+
+int vfs_mkobj(struct dentry *dentry, umode_t mode,
+		int (*f)(struct dentry *, umode_t, void *),
+		void *arg)
+{
+	struct inode *dir = dentry->d_parent->d_inode;
+	int error = may_create(NULL, dir, dentry);
+
+	if (error)
+		return error;
+	mode &= S_IALLUGO;
+	mode |= S_IFREG;
+	error = security_inode_create(dir, dentry, mode);
+	if (error)
+		return error;
+	error = f(dentry, mode, arg);
+	if (!error)
+		fsnotify_create(dir, dentry);
+	return error;
+}
+EXPORT_SYMBOL(vfs_mkobj);
 
 bool may_open_dev(const struct path *path)
 {

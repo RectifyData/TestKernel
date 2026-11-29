@@ -311,8 +311,6 @@ struct compat_kexec_segment;
 struct compat_mq_attr;
 struct compat_msgbuf;
 
-extern void compat_exit_robust_list(struct task_struct *curr);
-
 asmlinkage long
 compat_sys_set_robust_list(struct compat_robust_list_head __user *head,
 			   compat_size_t len);
@@ -456,14 +454,16 @@ asmlinkage long compat_sys_lookup_dcookie(u32, u32, char __user *, compat_size_t
  * epoll (fs/eventpoll.c) compat bits follow ...
  */
 struct epoll_event;	/* fortunately, this one is fixed-layout */
-struct a20s_epoll_timespec;
-asmlinkage long compat_sys_epoll_pwait2(int epfd,
-		struct epoll_event __user *events, int maxevents,
-		const struct a20s_epoll_timespec __user *timeout,
-		const compat_sigset_t __user *sigmask, compat_size_t sigsetsize);
+struct __kernel_timespec;
 asmlinkage long compat_sys_epoll_pwait(int epfd,
 			struct epoll_event __user *events,
 			int maxevents, int timeout,
+			const compat_sigset_t __user *sigmask,
+			compat_size_t sigsetsize);
+asmlinkage long compat_sys_epoll_pwait2(int epfd,
+			struct epoll_event __user *events,
+			int maxevents,
+			const struct __kernel_timespec __user *timeout,
 			const compat_sigset_t __user *sigmask,
 			compat_size_t sigsetsize);
 

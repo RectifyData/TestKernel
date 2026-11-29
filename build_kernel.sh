@@ -13,11 +13,18 @@ out="${OUT_DIR:-$root/out}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 git submodule update --init -- KernelSU-Next vendor/wireguard-linux-compat
-test "$(git -C KernelSU-Next rev-parse HEAD)" = "8af3d4fec33be32fa5d3f8dae4f380fac45bf2cd"
-# Official v3.4.0 manager build 33294 matches this pinned legacy commit.
-# Upstream Kbuild supports explicit overrides, avoiding tag loss in shallow builds.
-export KSU_VERSION_OVERRIDE=33294
-export KSU_VERSION_TAG_OVERRIDE=v3.4.0-legacy
+test "$(git -C KernelSU-Next rev-parse HEAD)" = "e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a"
+# Use the exact upstream Legacy version formula; never report a fabricated release.
+if [[ "$(git -C KernelSU-Next rev-parse --is-shallow-repository)" == true ]]; then
+  git -C KernelSU-Next fetch --unshallow origin
+fi
+git -C KernelSU-Next fetch --tags origin
+count="$(git -C KernelSU-Next rev-list --count HEAD)"
+[[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]]
+export KSU_VERSION_OVERRIDE=$((30000 + count + 289))
+export KSU_VERSION_TAG_OVERRIDE="$(git -C KernelSU-Next describe --tags --abbrev=0 HEAD)"
+test -n "$KSU_VERSION_TAG_OVERRIDE"
+echo "KernelSU Legacy: $KSU_VERSION_TAG_OVERRIDE ($KSU_VERSION_OVERRIDE), e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a"
 test -f drivers/kernelsu/Kconfig
 cross="${CROSS_COMPILE:-$root/toolchain/gcc/linux-x86/aarch64/aarch64-linux-android-4.9/bin/aarch64-linux-android-}"
 clang="${REAL_CC:-$root/toolchain/llvm-arm-toolchain-ship/10.0/bin/clang}"
@@ -62,10 +69,7 @@ fi
 command -v "${cross}gcc" >/dev/null || { echo "Missing GCC: ${cross}gcc" >&2; exit 1; }
 
 command -v "$dtc" >/dev/null || { echo "Missing DTC: $dtc" >&2; exit 1; }
-patch="$root/scripts/a20s/ksu-4.9.patch"
-if ! git -C KernelSU-Next apply --reverse --check "$patch" 2>/dev/null; then
-  git -C KernelSU-Next apply "$patch"
-fi
+python3 scripts/a20s/prepare-ksu-legacy.py KernelSU-Next
 make "${args[@]}" security/selinux/
 make -j"$jobs" "${args[@]}" drivers/kernelsu/ KSU_VERSION_OVERRIDE="$KSU_VERSION_OVERRIDE" KSU_VERSION_TAG_OVERRIDE="$KSU_VERSION_TAG_OVERRIDE"
 make -j"$jobs" "${args[@]}" KSU_VERSION_OVERRIDE="$KSU_VERSION_OVERRIDE" KSU_VERSION_TAG_OVERRIDE="$KSU_VERSION_TAG_OVERRIDE"
@@ -76,8 +80,8 @@ for sym in kernelsu_init ksu_handle_sys_reboot ksu_handle_setresuid sys_epoll_pw
   grep -Eq "[[:space:]]$sym$" "$out/ksu-symbols.txt" || { echo "Missing linked symbol: $sym" >&2; exit 1; }
 done
 LC_ALL=C strings "$out/vmlinux" > "$out/ksu-strings.txt"
-grep -Fxq v3.4.0-legacy "$out/ksu-strings.txt"
-grep -Eq -- "-DKSU_VERSION=33294([[:space:]]|$)" "$out/drivers/kernelsu/supercall/.dispatch.o.cmd"
+grep -Fxq "$KSU_VERSION_TAG_OVERRIDE" "$out/ksu-strings.txt"
+grep -Eq -- "-DKSU_VERSION=${KSU_VERSION_OVERRIDE}([[:space:]]|$)" "$out/drivers/kernelsu/supercall/.dispatch.o.cmd"
 rm -f "$out/ksu-symbols.txt" "$out/ksu-strings.txt"
-printf 'KernelSU-Next v3.4.0-legacy (33294)\n' > "$out/ksu-version.txt"
+printf 'KernelSU-Next %s (%s), legacy commit %s\n' "$KSU_VERSION_TAG_OVERRIDE" "$KSU_VERSION_OVERRIDE" "$(git -C KernelSU-Next rev-parse HEAD)" > "$out/ksu-version.txt"
 echo "Kernel image: $out/arch/arm64/boot/Image"
