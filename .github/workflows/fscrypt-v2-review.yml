@@ -1,0 +1,58 @@
+name: A20s fscrypt v2 source import and compile
+on:
+  workflow_dispatch:
+  push:
+    branches: [android17/fscrypt-v2]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Stage pinned matching filesystem drivers
+        run: |
+          bash -n scripts/a20s/import-fscrypt-v2.sh
+          bash scripts/a20s/import-fscrypt-v2.sh "$RUNNER_TEMP/fscrypt-report"
+          git push origin "HEAD:refs/heads/android17/fscrypt-v2-import-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev
+      - name: Fetch Android arm64 GCC 4.9
+        run: |
+          tc="$RUNNER_TEMP/aarch64-toolchain"
+          git init -q "$tc"
+          git -C "$tc" fetch --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9 5e030eafe024784a73cdf47e6936ac0dbfc763dc
+          git -C "$tc" checkout --detach FETCH_HEAD
+          sed -i '1s|^#!/usr/bin/python$|#!/usr/bin/env python3|' "$tc/bin/aarch64-linux-android-gcc"
+          echo "CROSS_COMPILE=$tc/bin/aarch64-linux-android-" >> "$GITHUB_ENV"
+      - name: Validate syscall test harnesses on runner (not device)
+        run: |
+          cc -Wall -Wextra -Werror scripts/a20s/test-epoll-pwait2.c -o /tmp/test-epoll-pwait2
+          cc -Wall -Wextra -Werror scripts/a20s/test-wipeonfork.c -o /tmp/test-wipeonfork
+          /tmp/test-epoll-pwait2
+          /tmp/test-wipeonfork
+      - name: Compile kernel
+        env:
+          HOSTCFLAGS: -fcommon
+        run: |
+          set -o pipefail
+          JOBS="$(nproc)" ./build_kernel.sh 2>&1 | tee "$RUNNER_TEMP/a20s-review-build.log"
+      - name: Upload compile diagnostics (not flashable)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a20s-fscrypt-v2-diagnostics
+          path: |
+            ${{ runner.temp }}/a20s-review-build.log
+            ${{ runner.temp }}/fscrypt-report/
+            out/.config
+            out/kernel-capabilities.json
+            scripts/a20s/ANDROID17-REQUIREMENTS.md
+          if-no-files-found: warn
