@@ -6,11 +6,8 @@ import zipfile
 from pathlib import Path
 
 OLD_ZIP = "44ee554682ca7784aebfcfbce54690a216089b2407bd90d0fb5eb4bb81a45b88"
-PAYLOADS = {
-    "b632c6822210c5df8b68a543275fdc2aeff2862d0e5d969e1005814f2b8aa258": "Image",
-    "625b29aa59d1808d2ad2997380d3e4bea27e85849bf764d9cf9d47e37c480a1f": "Image.gz",
-    "c38e97d8ff15409155bb6c3e50590393e39e14558e1efaa71c8943bdabe3da9b": "Image.gz-dtb",
-}
+MEMBER = "Image.gz"
+OLD_PAYLOAD = "f1d0111fd279ffdfeb56fc3f8e7cf29f5881b43f28ddd09ce9b44af4ed22e5b6"
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -24,11 +21,9 @@ def main():
         names = [x.filename for x in entries]
         if len(set(names)) != len(names) or old.testzip() is not None:
             raise RuntimeError("Invalid template ZIP")
-        matches = [(x.filename, PAYLOADS[digest(old.read(x))]) for x in entries
-                   if not x.is_dir() and digest(old.read(x)) in PAYLOADS]
-        if len(matches) != 1:
-            raise RuntimeError("Expected exactly one verified prior kernel payload, got " + repr(matches))
-        name, payload = matches[0]
+        if MEMBER not in names or digest(old.read(MEMBER)) != OLD_PAYLOAD:
+            raise RuntimeError("Unexpected original Image.gz payload")
+        name = payload = MEMBER
         new_payload = (artifacts / payload).read_bytes()
         if not new_payload:
             raise RuntimeError("Empty replacement payload")
