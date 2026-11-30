@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import struct
+import zlib
 from pathlib import Path
 
 MAGIC = b'ANDROID!'
@@ -73,9 +74,24 @@ def repack(data, kernel, partition_size, enable=False):
         return 'unknown'
     if family(parts[0]) == 'unknown' or family(parts[0]) != family(kernel):
         raise ValueError('replacement kernel compression/layout family differs or unknown')
+    # A gzip member may be followed by device-specific appended DTBs.
+    # Require exact trailing metadata rather than silently replacing it.
+    if family(kernel) == 'gzip':
+        def trailing(b):
+            d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            raw = d.decompress(b, 256 * 1024 * 1024 + 1)
+            if len(raw) > 256 * 1024 * 1024 or not d.eof:
+                raise ValueError('invalid or oversized compressed kernel')
+            if len(raw) < 60 or raw[56:60] != b'ARM\x64':
+                raise ValueError('gzip payload is not an ARM64 Image')
+            return d.unused_data
+        if trailing(parts[0]) != trailing(kernel):
+            raise ValueError('appended gzip kernel metadata/DTB differs')
+    else:
+        raise ValueError('non-gzip kernel layout requires a device-specific repacker')
     parts[0] = kernel
     struct.pack_into('<I', header, 8, len(kernel))
-    if v in (1, 2) and parts[3]:
+    if v in (1, 2) and (parts[3] or u64(header, 1636)):
         struct.pack_into('<Q', header, 1636, page + sum(align(len(x), page) for x in parts[:3]))
     if v <= 2:
         # AOSP legacy boot ID covers component content and lengths.
@@ -88,12 +104,15 @@ def repack(data, kernel, partition_size, enable=False):
         if v <= 2:
             cmd = bytes(header[64:576]).split(b'\0',1)[0] + bytes(header[608:1632]).split(b'\0',1)[0]
             # AOSP treats cmdline and extra_cmdline as a single 1536-byte buffer.
+            if any(x.startswith((b'a20s.mops=',b'a20s.sve=')) for x in cmd.split()): raise ValueError('existing emulator flags; resolve manually')
             cmd = cmd.rstrip() + b' ' + flags
             if len(cmd) >= 1536: raise ValueError('boot command line too long')
             cmd = cmd.ljust(1536,b'\0')
             header[64:576],header[608:1632] = cmd[:512],cmd[512:]
         else:
-            cmd = bytes(header[44:1580]).split(b'\0',1)[0].rstrip() + b' ' + flags
+            cmd = bytes(header[44:1580]).split(b'\0',1)[0].rstrip()
+            if any(x.startswith((b'a20s.mops=',b'a20s.sve=')) for x in cmd.split()): raise ValueError('existing emulator flags; resolve manually')
+            cmd += b' ' + flags
             if len(cmd) >= 1536: raise ValueError('boot command line too long')
             header[44:1580] = cmd.ljust(1536,b'\0')
     # All-zero tail can be partition padding, resize to original padded length.
@@ -117,6 +136,6 @@ def main():
     try:
         result=repack(a.boot.read_bytes(),a.kernel.read_bytes(),a.partition_size,a.enable)
         with a.output.open('xb') as f: f.write(result)
-    except (ValueError,OSError,struct.error) as e: p.error(str(e))
+    except (ValueError,OSError,struct.error,zlib.error) as e: p.error(str(e))
     print('repacked sha256:',hashlib.sha256(result).hexdigest())
 if __name__=='__main__': main()

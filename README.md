@@ -23,7 +23,8 @@ The size is only an example: use the device's actual boot partition size.
 
 The workflow builds on a fresh checkout, applies the generic source files,
 checks both config symbols, and repacks supported unsigned boot v0–v4
-images. It preserves ramdisk, separate DTB and other parsed sections. It
+images with gzip-compressed ARM64 Image payloads and identical appended
+metadata/DTBs. It preserves ramdisk, separate DTB and other parsed sections. It
 refuses AVB footers, v4 signatures, unknown vendor trailers, invalid layouts
 and mismatched compression. An unlocked bootloader or device-specific
 signing may still be required. No flashing or bootability certification.
