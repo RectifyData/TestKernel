@@ -42,7 +42,7 @@ void set_cpu_freq_limit(int value) {
 			i_sync_info = &per_cpu(sync_info, i);
 			i_sync_info->input_boost_min = value;
 		}
-#elif(CONFIG_ARCH_SDM439)
+#elif defined(CONFIG_ARCH_SDM439)
 		for_each_possible_cpu(i) {
 			i_sync_info = &per_cpu(sync_info, i);
 			if(i < LITTLE_POLICY)
@@ -126,7 +126,7 @@ void ib_set_booster(int *qos_values)
 			break;
 		case HMPBOOST:
 			set_hmp(value);
-			pr_booster("%s :: hmpboost value : %ld", __func__, value);
+			pr_booster("%s :: hmpboost value : %d", __func__, value);
 			break;
 		default:
 			pr_booster("%s :: res_type : %d is not used", __func__, res_type);

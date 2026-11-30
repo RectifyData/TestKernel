@@ -1,0 +1,161 @@
+diff --git a/kernel/runtime/ksud_integration.c b/kernel/runtime/ksud_integration.c
+--- a/kernel/runtime/ksud_integration.c
++++ b/kernel/runtime/ksud_integration.c
+@@ -894,9 +894,10 @@
+ {
+ 	struct filename filename_in, *filename_p;
+ 	char path[32];
+-	long len;
+-
+-	// return early if disabled.
++	long len;
++	int fd = AT_FDCWD;
++
++	// return early if disabled.
+ 	if (!ksu_execveat_hook) {
+ 		return 0;
+ 	}
+@@ -914,7 +915,7 @@
+ 	filename_in.name = path;
+ 	filename_p = &filename_in;
+ 
+-	return ksu_handle_execveat_ksud(AT_FDCWD, &filename_p, argv, NULL,
++	return ksu_handle_execveat_ksud(&fd, &filename_p, argv, NULL,
+ 					NULL);
+ }
+ 
+diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
+--- a/kernel/supercall/dispatch.c
++++ b/kernel/supercall/dispatch.c
+@@ -527,7 +527,7 @@
+ 
+ static int do_get_hook_mode(void __user *arg)
+ {
+-	struct ksu_get_hook_mode_cmd cmd = {0};
++	struct ksu_get_hook_mode_cmd cmd = { .mode = {0} };
+ 	const char *type = "Kprobes";
+ 
+ #ifndef KSU_KPROBES_HOOK
+@@ -550,7 +550,7 @@
+ 
+ static int do_get_version_tag(void __user *arg)
+ {
+-	struct ksu_get_version_tag_cmd cmd = {0};
++	struct ksu_get_version_tag_cmd cmd = { .tag = {0} };
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 13, 0)
+ 	strscpy(cmd.tag, KERNEL_SU_VERSION_TAG, sizeof(cmd.tag));
+@@ -580,7 +580,7 @@
+ 
+     memset(mnt, 0, sizeof(mnt));
+ 
+-    ret = strncpy_from_user(mnt, cmd.arg, sizeof(mnt));
++    ret = strncpy_from_user(mnt, (const char __user *)(uintptr_t)cmd.arg, sizeof(mnt));
+     if (ret < 0) {
+         pr_err("nuke ext4 copy mnt failed: %ld\\n", ret);
+         return -EFAULT;   // 或者 return ret;
+diff --git a/kernel/feature/adb_root.c b/kernel/feature/adb_root.c
+--- a/kernel/feature/adb_root.c
++++ b/kernel/feature/adb_root.c
+@@ -75,17 +75,17 @@
+     size_t env_count = 0, total_size;
+     long ret;
+ 
+-    envp = (char __user **)untagged_addr((unsigned long)*envp_p);
++    envp = (unsigned long)untagged_addr((unsigned long)*envp_p);
+ 
+     ld_preload_p = stackp = ALIGN_DOWN(stackp - sizeof(kLdPreload), 8);
+-    ret = copy_to_user(ld_preload_p, kLdPreload, sizeof(kLdPreload));
++    ret = copy_to_user((void __user *)ld_preload_p, kLdPreload, sizeof(kLdPreload));
+     if (ret != 0) {
+         pr_warn("write ld_preload when adb_root_handle_execve failed: %ld\n", ret);
+         return -EFAULT;
+     }
+ 
+     ld_library_path_p = stackp = ALIGN_DOWN(stackp - sizeof(kLdLibraryPath), 8);
+-    ret = copy_to_user(ld_library_path_p, kLdLibraryPath, sizeof(kLdLibraryPath));
++    ret = copy_to_user((void __user *)ld_library_path_p, kLdLibraryPath, sizeof(kLdLibraryPath));
+     if (ret != 0) {
+         pr_warn("write ld_library_path when adb_root_handle_execve failed: %ld\n", ret);
+         return -EFAULT;
+@@ -99,7 +99,7 @@
+             goto out_release_env_p;
+         }
+         tmp_env_p = tmp_env_p2;
+-        ret = copy_from_user(&tmp_env_p[env_count], envp + env_count * kPtrSize, kReadEnvBatch * kPtrSize);
++        ret = copy_from_user(&tmp_env_p[env_count], (const void __user *)(envp + env_count * kPtrSize), kReadEnvBatch * kPtrSize);
+         if (ret < 0) {
+             pr_warn("Access envp when adb_root_handle_execve failed: %ld\n", ret);
+             ret = -EFAULT;
+@@ -138,7 +138,7 @@
+     total_size = env_count * kPtrSize;
+ 
+     stackp -= total_size;
+-    ret = copy_to_user(stackp, tmp_env_p, total_size);
++    ret = copy_to_user((void __user *)stackp, tmp_env_p, total_size);
+     if (ret != 0) {
+         pr_err("copy new env failed: %ld\n", ret);
+         ret = -EFAULT;
+diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
+--- a/kernel/supercall/supercall.c
++++ b/kernel/supercall/supercall.c
+@@ -206,20 +206,20 @@
+ 		static char original_version_buf[65] = {0};
+ 
+ 		// basically void * void __user * void __user *arg
+-		void ***ppptr = (uintptr_t)arg;
++		void ***ppptr = (void ***)arg;
+ 
+ 		// user pointer storage
+ 		// init this as zero so this works on 32-on-64 compat (LE)
+ 		uint64_t u_pptr = 0;
+ 		uint64_t u_ptr = 0;
+ 
+-		pr_info("sys_reboot: ppptr: 0x%lx \n", ppptr);
++		/* Do not log raw pointer addresses. */
+ 
+ 		// arg here is ***, dereference to pull out **
+ 		if (copy_from_user(&u_pptr, (void __user *)*ppptr, sizeof(u_pptr)))
+ 			return 0;
+ 
+-		pr_info("sys_reboot: u_pptr: 0x%lx \n", u_pptr);
++		/* User pointer obtained. */
+ 
+ 		// now we got the __user **
+ 		// we cannot dereference this as this is __user
+@@ -227,7 +227,7 @@
+ 		if (copy_from_user(&u_ptr, (void __user *)u_pptr, sizeof(u_ptr)))
+ 			return 0;
+ 
+-		pr_info("sys_reboot: u_ptr: 0x%lx \n", u_ptr);
++		/* User string pointer obtained. */
+ 
+ 		// for release
+ 		if (strncpy_from_user(release_buf, (char __user *)u_ptr, sizeof(release_buf)) < 0)
+diff --git a/kernel/hook/patch_memory.h b/kernel/hook/patch_memory.h
+--- a/kernel/hook/patch_memory.h
++++ b/kernel/hook/patch_memory.h
+@@ -17,7 +17,7 @@
+ #else
+ #include "asm/insn.h" // IWYU pragma: keep
+ #endif
+-#elif __x86_64__
++#elif defined(__x86_64__)
+ #include <asm/ptrace.h>
+ #else
+ #error "Unsupported arch"
+diff --git a/kernel/Kbuild b/kernel/Kbuild
+--- a/kernel/Kbuild
++++ b/kernel/Kbuild
+@@ -326,7 +326,10 @@
+ ccflags-y += -DEXPECTED_MANAGER_SIZE=$(KSU_NEXT_MANAGER_SIZE)
+ ccflags-y += -DEXPECTED_MANAGER_HASH=\"$(KSU_NEXT_MANAGER_HASH)\"
+ 
+-ccflags-y += -Wno-strict-prototypes -Wno-int-conversion -Wno-gcc-compat -Wno-missing-prototypes
++ccflags-y += -Wno-strict-prototypes -Wno-missing-prototypes
++ifeq ($(cc-name),clang)
++ccflags-y += -Wno-int-conversion -Wno-gcc-compat
++endif
+ ccflags-y += -Wno-declaration-after-statement -Wno-unused-function -Wno-unused-variable
+ 
+ # Keep a new line here!! Because someone may append config

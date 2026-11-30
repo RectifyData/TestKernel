@@ -62,10 +62,12 @@ fi
 command -v "${cross}gcc" >/dev/null || { echo "Missing GCC: ${cross}gcc" >&2; exit 1; }
 
 command -v "$dtc" >/dev/null || { echo "Missing DTC: $dtc" >&2; exit 1; }
-patch="$root/scripts/a20s/ksu-4.9.patch"
-if ! git -C KernelSU-Next apply --reverse --check "$patch" 2>/dev/null; then
-  git -C KernelSU-Next apply "$patch"
-fi
+for patch in "$root/scripts/a20s/ksu-4.9.patch" "$root/scripts/a20s/ksu-audit.patch"; do
+  if ! git -C KernelSU-Next apply --reverse --check "$patch" 2>/dev/null; then
+    git -C KernelSU-Next apply --check "$patch"
+    git -C KernelSU-Next apply "$patch"
+  fi
+done
 make "${args[@]}" security/selinux/
 make -j"$jobs" "${args[@]}" drivers/kernelsu/ KSU_VERSION_OVERRIDE="$KSU_VERSION_OVERRIDE" KSU_VERSION_TAG_OVERRIDE="$KSU_VERSION_TAG_OVERRIDE"
 make -j"$jobs" "${args[@]}" KSU_VERSION_OVERRIDE="$KSU_VERSION_OVERRIDE" KSU_VERSION_TAG_OVERRIDE="$KSU_VERSION_TAG_OVERRIDE"

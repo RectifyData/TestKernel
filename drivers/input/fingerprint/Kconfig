@@ -6,7 +6,6 @@ config FINGERPRINT_FPC
 	help
 	  Say Y here if you have a fpc
           If unsure, say N.
-source "drivers/input/fingerprint/fpc/Kconfig"
 
 
 config CHIPONE_FINGERPRINT
@@ -15,4 +14,3 @@ config CHIPONE_FINGERPRINT
 	help
 	  Say Y here if you have a chipone
           If unsure, say N.
-source "drivers/input/fingerprint/fpc/Kconfig"

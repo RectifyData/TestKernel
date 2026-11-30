@@ -39,14 +39,15 @@ jobs:
           cp out/ksu-version.txt artifacts/ksu-version.txt
           cp out/kernel-capabilities.json artifacts/kernel-capabilities.json
           gzip -t artifacts/Image.gz
+          gzip -dc artifacts/Image.gz | cmp - artifacts/Image
           test -s artifacts/Image.gz-dtb
       - name: Attempt verified AnyKernel3 repack
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/a20s-ak3-template"
-          gh release download a20s-kernel-46301253239-1 --pattern A20s-KSU-3.4.0-AnyKernel3.zip --dir "$RUNNER_TEMP/a20s-ak3-template"
-          if python3 scripts/a20s/repack-anykernel.py "$RUNNER_TEMP/a20s-ak3-template/A20s-KSU-3.4.0-AnyKernel3.zip" artifacts; then
+          if gh release download a20s-kernel-46301253239-1 --pattern A20s-KSU-3.4.0-AnyKernel3.zip --dir "$RUNNER_TEMP/a20s-ak3-template" &&
+             python3 scripts/a20s/repack-anykernel.py "$RUNNER_TEMP/a20s-ak3-template/A20s-KSU-3.4.0-AnyKernel3.zip" artifacts; then
             echo "Verified AnyKernel3 installer generated; device boot untested." > artifacts/installer-status.txt
           else
             rm -f artifacts/A20s-KSU-3.4.0-AnyKernel3.zip
