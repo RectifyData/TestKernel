@@ -18,6 +18,6 @@ Unsupported trap APIs, signed boot images, unmatched source, missing legacy
 hooks or compilation errors stop the workflow. No device flashing or confirmed
 bootability. Successful outputs are uploaded and published as a prerelease.
 
-## Device profiles
+## Translator-only device profiles
 
-The [device catalog](https://github.com/RectifyData/test/blob/generic-patches/DEVICES.md) lists 50 candidate devices. Name your dump branch after the device codename, for example `device/a20s` or `device/beyond2lte`. The workflow automatically selects the mapped source repository, still requiring exact source commit/configuration and compatible KernelSU hooks. None of the new profiles has been individually compiled or boot-tested.
+The [device catalog](https://github.com/RectifyData/test/blob/generic-patches/DEVICES.md) lists 50 candidate devices for MOPS/SVE/SVE2 translator patching only. KernelSU Next is selected independently of this catalog and is not restricted to these devices. Name your dump branch after the device codename, for example `device/a20s` or `device/beyond2lte`. The workflow automatically selects the mapped source repository, still requiring exact source commit/configuration and compatible KernelSU hooks. None of the new profiles has been individually compiled or boot-tested.

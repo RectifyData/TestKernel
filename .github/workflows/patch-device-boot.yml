@@ -31,11 +31,13 @@ jobs:
       - name: Checkout generic patches
         uses: actions/checkout@v4
         with:
-          ref: af8977c918ca674da88203fa16dde9227aef85ff
+          ref: a83eb8f823672af27fc98a01b4ec2495345d8f9c
           path: patches
           persist-credentials: false
-      - name: Test repacker
-        run: python3 patches/test-repack.py
+      - name: Test repacker and translator catalog
+        run: |
+          python3 patches/test-repack.py
+          python3 patches/test-catalog.py
       - name: Detect boot image, kernel version and matching source
         id: device
         env:
@@ -109,7 +111,7 @@ jobs:
           from pathlib import Path
           def sha(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()
           report = json.loads(Path('device-plan/plan.json').read_text())
-          report.update(patches_commit='af8977c918ca674da88203fa16dde9227aef85ff', kernelsu=json.loads(Path('device-plan/ksu.json').read_text()),
+          report.update(patches_commit='a83eb8f823672af27fc98a01b4ec2495345d8f9c', kernelsu=json.loads(Path('device-plan/ksu.json').read_text()),
                         replacement_kernel_sha256=sha('built/kernel'),patched_boot_sha256=sha('result/boot-patched.img'),
                         emulation_requested=os.environ['ENABLE']=='true',device_boot_verified=False)
           Path('result/build-report.json').write_text(json.dumps(report,indent=2)+'\n')
