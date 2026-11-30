@@ -19,6 +19,10 @@
 #include <linux/uidgid.h>
 
 struct kstat {
+	u32		result_mask;
+	u64		attributes;
+	u64		attributes_mask;
+	struct timespec	btime;
 	u64		ino;
 	dev_t		dev;
 	umode_t		mode;

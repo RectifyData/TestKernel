@@ -1080,7 +1080,7 @@ static int ext4_xattr_inode_update_ref(handle_t *handle, struct inode *ea_inode,
 
 			if (ea_inode_cache) {
 				hash = ext4_xattr_inode_get_hash(ea_inode);
-				mb_cache_entry_delete(ea_inode_cache, hash,
+				mb_cache_entry_delete_block(ea_inode_cache, hash,
 						      ea_inode->i_ino);
 			}
 		}
@@ -1273,7 +1273,7 @@ ext4_xattr_release_block(handle_t *handle, struct inode *inode,
 		 * ext4_xattr_block_set() to reliably detect freed block
 		 */
 		if (ea_block_cache)
-			mb_cache_entry_delete(ea_block_cache, hash,
+			mb_cache_entry_delete_block(ea_block_cache, hash,
 					      bh->b_blocknr);
 		get_bh(bh);
 		unlock_buffer(bh);
@@ -1491,7 +1491,7 @@ ext4_xattr_inode_cache_find(struct inode *inode, const void *value,
 	}
 
 	while (ce) {
-		ea_inode = ext4_iget(inode->i_sb, ce->e_value,
+		ea_inode = ext4_iget(inode->i_sb, ce->e_block,
 				     EXT4_IGET_NORMAL);
 		if (!IS_ERR(ea_inode) &&
 		    !is_bad_inode(ea_inode) &&
@@ -1898,7 +1898,7 @@ ext4_xattr_block_set(handle_t *handle, struct inode *inode,
 			 * block
 			 */
 			if (ea_block_cache)
-				mb_cache_entry_delete(ea_block_cache, hash,
+				mb_cache_entry_delete_block(ea_block_cache, hash,
 						      bs->bh->b_blocknr);
 			ea_bdebug(bs->bh, "modifying in-place");
 			error = ext4_xattr_set_entry(i, s, handle, inode,
@@ -3086,10 +3086,10 @@ ext4_xattr_block_cache_find(struct inode *inode,
 	while (ce) {
 		struct buffer_head *bh;
 
-		bh = sb_bread(inode->i_sb, ce->e_value);
+		bh = sb_bread(inode->i_sb, ce->e_block);
 		if (!bh) {
 			EXT4_ERROR_INODE(inode, "block %lu read error",
-					 (unsigned long)ce->e_value);
+					 (unsigned long)ce->e_block);
 		} else if (ext4_xattr_cmp(header, BHDR(bh)) == 0) {
 			*pce = ce;
 			return bh;

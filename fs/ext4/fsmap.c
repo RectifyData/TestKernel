@@ -18,7 +18,7 @@
  * Inc.,  51 Franklin St, Fifth Floor, Boston, MA  02110-1301, USA.
  */
 #include "ext4.h"
-#include <linux/fsmap.h>
+#include <uapi/linux/fsmap.h>
 #include "fsmap.h"
 #include "mballoc.h"
 #include <linux/sort.h>

@@ -475,7 +475,7 @@ static int ext4_file_open(struct inode * inode, struct file * filp)
 	}
 
 	/* Set the flags to support nowait AIO */
-	filp->f_mode |= FMODE_AIO_NOWAIT;
+	filp->f_mode |= FMODE_NOWAIT;
 
 	return dquot_file_open(inode, filp);
 }

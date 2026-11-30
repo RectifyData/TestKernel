@@ -1030,7 +1030,7 @@ static void f2fs_submit_discard_endio(struct bio *bio)
 
 	spin_lock_irqsave(&dc->lock, flags);
 	if (!dc->error)
-		dc->error = blk_status_to_errno(bio->bi_status);
+		dc->error = bio->bi_error;
 	dc->bio_ref--;
 	if (!dc->bio_ref && dc->state == D_SUBMIT) {
 		dc->state = D_DONE;

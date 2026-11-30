@@ -19,7 +19,7 @@
 #include <linux/delay.h>
 #include "ext4_jbd2.h"
 #include "ext4.h"
-#include <linux/fsmap.h>
+#include <uapi/linux/fsmap.h>
 #include "fsmap.h"
 #include <trace/events/ext4.h>
 

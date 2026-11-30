@@ -382,6 +382,40 @@ static inline struct bio *bio_next_split(struct bio *bio, int sectors,
 	return bio_split(bio, sectors, gfp, bs);
 }
 
+/* The 4.9 block layer keeps the target partition in bi_bdev. */
+static inline void bio_set_dev(struct bio *bio, struct block_device *bdev)
+{
+	bio->bi_bdev = bdev;
+}
+#define bio_dev(bio) ((bio)->bi_bdev->bd_dev)
+#define bio_devname(bio, buf) bdevname((bio)->bi_bdev, (buf))
+
+/* Use the existing Qualcomm PFK/default-key state, not a second BIO ABI. */
+static inline bool bio_has_crypt_ctx(const struct bio *bio)
+{
+#ifdef CONFIG_PFK
+	return bio->bi_crypt_key != NULL;
+#else
+	return false;
+#endif
+}
+
+static inline void bio_set_skip_dm_default_key(struct bio *bio)
+{
+#ifdef CONFIG_DM_DEFAULT_KEY
+	bio->bi_crypt_skip = 1;
+#endif
+}
+
+static inline bool bio_should_skip_dm_default_key(const struct bio *bio)
+{
+#ifdef CONFIG_DM_DEFAULT_KEY
+	return bio->bi_crypt_skip != 0;
+#else
+	return false;
+#endif
+}
+
 extern struct bio_set *bioset_create(unsigned int, unsigned int);
 extern struct bio_set *bioset_create_nobvec(unsigned int, unsigned int);
 extern void bioset_free(struct bio_set *);

@@ -3119,8 +3119,7 @@ void f2fs_truncate_data_blocks(struct dnode_of_data *dn);
 int f2fs_do_truncate_blocks(struct inode *inode, u64 from, bool lock);
 int f2fs_truncate_blocks(struct inode *inode, u64 from, bool lock);
 int f2fs_truncate(struct inode *inode);
-int f2fs_getattr(const struct path *path, struct kstat *stat,
-			u32 request_mask, unsigned int flags);
+int f2fs_getattr(struct vfsmount *mnt, struct dentry *dentry, struct kstat *stat);
 int f2fs_setattr(struct dentry *dentry, struct iattr *attr);
 int f2fs_truncate_hole(struct inode *inode, pgoff_t pg_start, pgoff_t pg_end);
 void f2fs_truncate_data_blocks_range(struct dnode_of_data *dn, int count);
@@ -3941,8 +3940,12 @@ static inline bool f2fs_hw_should_discard(struct f2fs_sb_info *sbi)
 
 static inline bool f2fs_bdev_support_discard(struct block_device *bdev)
 {
-	return blk_queue_discard(bdev_get_queue(bdev)) ||
-	       bdev_is_zoned(bdev);
+	#ifdef CONFIG_BLK_DEV_ZONED
+	return blk_queue_discard(bdev_get_queue(bdev)) || bdev_is_zoned(bdev);
+#else
+	/* Zoned-format volumes are rejected at mount on this block layer. */
+	return blk_queue_discard(bdev_get_queue(bdev));
+#endif
 }
 
 static inline bool f2fs_hw_support_discard(struct f2fs_sb_info *sbi)

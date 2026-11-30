@@ -38,7 +38,7 @@ static struct bio_set *f2fs_bioset;
 int __init f2fs_init_bioset(void)
 {
 	f2fs_bioset = bioset_create(F2FS_BIO_POOL_SIZE,
-					0, BIOSET_NEED_BVECS);
+					0);
 	if (!f2fs_bioset)
 		return -ENOMEM;
 	return 0;
@@ -146,7 +146,7 @@ static void __read_end_io(struct bio *bio, bool compr, bool verity)
 #endif
 
 		/* PG_error was set if any post_read step failed */
-		if (bio->bi_status || PageError(page)) {
+		if (bio->bi_error || PageError(page)) {
 			ClearPageUptodate(page);
 			/* will re-read again later */
 			ClearPageError(page);
@@ -209,7 +209,7 @@ static void f2fs_verify_bio(struct bio *bio)
 			continue;
 		}
 
-		if (bio->bi_status || PageError(page))
+		if (bio->bi_error || PageError(page))
 			goto clear_uptodate;
 
 		if (fsverity_verify_page(page)) {
@@ -321,7 +321,7 @@ static void f2fs_read_end_io(struct bio *bio)
 
 	if (time_to_inject(sbi, FAULT_READ_IO)) {
 		f2fs_show_injection_info(sbi, FAULT_READ_IO);
-		bio->bi_status = BLK_STS_IOERR;
+		bio->bi_error = -EIO;
 	}
 
 	if (f2fs_bio_post_read_required(bio)) {
@@ -349,7 +349,7 @@ static void f2fs_write_end_io(struct bio *bio)
 
 	if (time_to_inject(sbi, FAULT_WRITE_IO)) {
 		f2fs_show_injection_info(sbi, FAULT_WRITE_IO);
-		bio->bi_status = BLK_STS_IOERR;
+		bio->bi_error = -EIO;
 	}
 
 	bio_for_each_segment_all(bvec, bio, i) {
@@ -362,7 +362,7 @@ static void f2fs_write_end_io(struct bio *bio)
 			unlock_page(page);
 			mempool_free(page, sbi->write_io_dummy);
 
-			if (unlikely(bio->bi_status))
+			if (unlikely(bio->bi_error))
 				f2fs_stop_checkpoint(sbi, true);
 			continue;
 		}
@@ -376,7 +376,7 @@ static void f2fs_write_end_io(struct bio *bio)
 		}
 #endif
 
-		if (unlikely(bio->bi_status)) {
+		if (unlikely(bio->bi_error)) {
 			mapping_set_error(page->mapping, -EIO);
 			if (type == F2FS_WB_CP_DATA)
 				f2fs_stop_checkpoint(sbi, true);
@@ -441,7 +441,7 @@ static bool __same_bdev(struct f2fs_sb_info *sbi,
 				block_t blk_addr, struct bio *bio)
 {
 	struct block_device *b = f2fs_target_device(sbi, blk_addr, NULL);
-	return bio->bi_disk == b->bd_disk && bio->bi_partno == b->bd_partno;
+	return bio->bi_bdev == b;
 }
 
 static struct bio *__bio_alloc(struct f2fs_io_info *fio, int npages)
@@ -3627,7 +3627,7 @@ static void f2fs_dio_submit_bio(struct bio *bio, struct inode *inode,
 	submit_bio(bio);
 	return;
 out:
-	bio->bi_status = BLK_STS_IOERR;
+	bio->bi_error = -EIO;
 	bio_endio(bio);
 }
 
