@@ -6,400 +6,351 @@
       "name": "Samsung Galaxy A20s",
       "source_repo": "RectifyData/test",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "beyond0lte",
       "name": "Samsung Galaxy S10e (Exynos)",
       "source_repo": "LineageOS/android_kernel_samsung_exynos9820",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "beyond1lte",
       "name": "Samsung Galaxy S10 (Exynos)",
       "source_repo": "LineageOS/android_kernel_samsung_exynos9820",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "beyond2lte",
       "name": "Samsung Galaxy S10+ (Exynos)",
       "source_repo": "LineageOS/android_kernel_samsung_exynos9820",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "beyondx",
       "name": "Samsung Galaxy S10 5G (Exynos)",
       "source_repo": "LineageOS/android_kernel_samsung_exynos9820",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "d1",
       "name": "Samsung Galaxy Note10 (Exynos)",
       "source_repo": "LineageOS/android_kernel_samsung_exynos9820",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "d2s",
       "name": "Samsung Galaxy Note10+ (Exynos)",
       "source_repo": "LineageOS/android_kernel_samsung_exynos9820",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "d2x",
       "name": "Samsung Galaxy Note10+ 5G (Exynos)",
       "source_repo": "LineageOS/android_kernel_samsung_exynos9820",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "a51",
       "name": "Samsung Galaxy A51 4G",
       "source_repo": "LineageOS/android_kernel_samsung_universal9611",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "m31",
       "name": "Samsung Galaxy M31",
       "source_repo": "LineageOS/android_kernel_samsung_universal9611",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "m21",
       "name": "Samsung Galaxy M21",
       "source_repo": "LineageOS/android_kernel_samsung_universal9611",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "beryllium",
       "name": "POCO F1",
       "source_repo": "LineageOS/android_kernel_xiaomi_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "dipper",
       "name": "Xiaomi Mi 8",
       "source_repo": "LineageOS/android_kernel_xiaomi_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "equuleus",
       "name": "Xiaomi Mi 8 Pro",
       "source_repo": "LineageOS/android_kernel_xiaomi_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "perseus",
       "name": "Xiaomi Mi MIX 3",
       "source_repo": "LineageOS/android_kernel_xiaomi_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "polaris",
       "name": "Xiaomi Mi MIX 2S",
       "source_repo": "LineageOS/android_kernel_xiaomi_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "enchilada",
       "name": "OnePlus 6",
       "source_repo": "LineageOS/android_kernel_oneplus_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "fajita",
       "name": "OnePlus 6T",
       "source_repo": "LineageOS/android_kernel_oneplus_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "blueline",
       "name": "Google Pixel 3",
       "source_repo": "LineageOS/android_kernel_google_msm-4.9",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "crosshatch",
       "name": "Google Pixel 3 XL",
       "source_repo": "LineageOS/android_kernel_google_msm-4.9",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "sargo",
       "name": "Google Pixel 3a",
       "source_repo": "LineageOS/android_kernel_google_msm-4.9",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "bonito",
       "name": "Google Pixel 3a XL",
       "source_repo": "LineageOS/android_kernel_google_msm-4.9",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "flame",
       "name": "Google Pixel 4",
       "source_repo": "LineageOS/android_kernel_google_msm-4.14",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "coral",
       "name": "Google Pixel 4 XL",
       "source_repo": "LineageOS/android_kernel_google_msm-4.14",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "sunfish",
       "name": "Google Pixel 4a",
       "source_repo": "LineageOS/android_kernel_google_msm-4.14",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "cepheus",
       "name": "Xiaomi Mi 9",
       "source_repo": "LineageOS/android_kernel_xiaomi_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "raphael",
       "name": "Xiaomi Mi 9T Pro / Redmi K20 Pro",
       "source_repo": "LineageOS/android_kernel_xiaomi_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "andromeda",
       "name": "Xiaomi Mi MIX 3 5G",
       "source_repo": "LineageOS/android_kernel_xiaomi_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "guacamole",
       "name": "OnePlus 7 Pro",
       "source_repo": "LineageOS/android_kernel_oneplus_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "guacamoleb",
       "name": "OnePlus 7",
       "source_repo": "LineageOS/android_kernel_oneplus_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "hotdog",
       "name": "OnePlus 7T Pro",
       "source_repo": "LineageOS/android_kernel_oneplus_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "hotdogb",
       "name": "OnePlus 7T",
       "source_repo": "LineageOS/android_kernel_oneplus_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "hotdogg",
       "name": "OnePlus 7T Pro 5G McLaren",
       "source_repo": "LineageOS/android_kernel_oneplus_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "curtana",
       "name": "Redmi Note 9S",
       "source_repo": "LineageOS/android_kernel_xiaomi_sm6250",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "joyeuse",
       "name": "Redmi Note 9 Pro (global)",
       "source_repo": "LineageOS/android_kernel_xiaomi_sm6250",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "excalibur",
       "name": "Redmi Note 9 Pro Max",
       "source_repo": "LineageOS/android_kernel_xiaomi_sm6250",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "gram",
       "name": "POCO M2 Pro",
       "source_repo": "LineageOS/android_kernel_xiaomi_sm6250",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "akari",
       "name": "Sony Xperia XZ2",
       "source_repo": "LineageOS/android_kernel_sony_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "apollo",
       "name": "Sony Xperia XZ2 Compact",
       "source_repo": "LineageOS/android_kernel_sony_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "aurora",
       "name": "Sony Xperia XZ2 Premium",
       "source_repo": "LineageOS/android_kernel_sony_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "z01r",
       "name": "ASUS ZenFone 5Z",
       "source_repo": "LineageOS/android_kernel_asus_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "z01qd",
       "name": "ASUS ROG Phone",
       "source_repo": "LineageOS/android_kernel_asus_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "i01wd",
       "name": "ASUS ZenFone 6",
       "source_repo": "LineageOS/android_kernel_asus_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "i001d",
       "name": "ASUS ROG Phone II",
       "source_repo": "LineageOS/android_kernel_asus_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "judyln",
       "name": "LG G7 ThinQ",
       "source_repo": "LineageOS/android_kernel_lge_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "judypn",
       "name": "LG V40 ThinQ",
       "source_repo": "LineageOS/android_kernel_lge_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "judypr",
       "name": "LG V35 ThinQ",
       "source_repo": "LineageOS/android_kernel_lge_sdm845",
       "kernel_series": "4.9",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "alphalm",
       "name": "LG G8 ThinQ",
       "source_repo": "LineageOS/android_kernel_lge_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "betalm",
       "name": "LG G8s ThinQ",
       "source_repo": "LineageOS/android_kernel_lge_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     },
     {
       "codename": "flashlmdd",
       "name": "LG G8X ThinQ",
       "source_repo": "LineageOS/android_kernel_lge_sm8150",
       "kernel_series": "4.14",
-      "ksu_track": "legacy",
-      "validation": "candidate; exact source, config, hooks, build and boot must be validated"
+      "validation": "translator candidate; exact source, config, emulator interfaces, build and boot must be validated"
     }
-  ]
+  ],
+  "scope": "translator-only"
 }

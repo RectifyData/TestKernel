@@ -58,6 +58,31 @@ def resolve(repo, sha):
         fail('Source commit resolution mismatch')
     return resolved
 
+def translator_profile(branch, metadata, series, default_repo):
+    catalog = json.loads(Path(__file__).with_name('devices.json').read_text())
+    if catalog.get('scope') != 'translator-only':
+        fail('Unexpected translator catalog scope')
+    profiles = {entry['codename']:entry for entry in catalog['devices']}
+    branch = branch.lower()
+    for prefix in ('devices/', 'device/', 'dumps/', 'dump/', 'dump-', 'device-'):
+        if branch.startswith(prefix):
+            branch = branch[len(prefix):]
+            break
+    codename = metadata.get('device', branch)
+    if not isinstance(codename,str):
+        fail('device must be a codename string')
+    profile = profiles.get(codename.lower())
+    repo = metadata.get('source_repo', profile['source_repo'] if profile else default_repo)
+    if profile and not metadata.get('source_repo') and profile['kernel_series'] != series:
+        fail(f"Detected kernel series does not match translator profile {profile['codename']}; provide exact source_repo/source_commit for custom kernels")
+    return profile, repo
+
+
+def kernelsu_track(major, minor):
+    """Independent of translator catalog membership."""
+    return 'legacy' if (major,minor) < (5,10) else 'stable'
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('dump', type=Path)
@@ -91,22 +116,7 @@ def main():
     banner_text = banner.group(0).decode('ascii','replace')
     nums = re.match(r'(\d+)\.(\d+)\.(\d+)',release)
     major,minor,patch = map(int,nums.groups())
-    catalog = json.loads(Path(__file__).with_name('devices.json').read_text())['devices']
-    profiles = {entry['codename']:entry for entry in catalog}
-    branch = a.branch.lower()
-    for prefix in ('devices/', 'device/', 'dumps/', 'dump/', 'dump-', 'device-'):
-        if branch.startswith(prefix):
-            branch = branch[len(prefix):]
-            break
-    codename = d.get('device', branch)
-    if not isinstance(codename,str):
-        fail('device must be a codename string')
-    profile = profiles.get(codename.lower())
-    if 'device' in d and not profile:
-        fail('Unknown explicit device codename; omit device for custom builds')
-    repo = d.get('source_repo', profile['source_repo'] if profile else a.repo)
-    if profile and not d.get('source_repo') and profile['kernel_series'] != f'{major}.{minor}':
-        fail(f"Detected kernel series does not match profile {profile['codename']}; provide exact source_repo/source_commit for custom kernels")
+    profile, repo = translator_profile(a.branch, d, f'{major}.{minor}', a.repo)
     source = d.get('source_commit')
     detected = re.search(r'-g([0-9a-f]{7,40})(?:[^0-9a-f]|$)',release)
     if not source:
@@ -146,7 +156,8 @@ def main():
     plan = dict(device=profile['codename'] if profile else None,device_name=profile['name'] if profile else None,
                 source_repo=repo,source_commit=commit,kernel_release=release,
                 kernel_series=f'{major}.{minor}',kernel_version=f'{major}.{minor}.{patch}',
-                compiler=compiler,ksu_track='legacy' if (major,minor)<(5,10) else 'stable',
+                compiler=compiler,ksu_track=kernelsu_track(major,minor),
+                translator_catalog_match=bool(profile),
                 boot_header_version=version,page_size=page,partition_size=size,
                 original_boot_sha256=digest,enable=enable,custom_adapter=adapter.is_file(),
                 dump_commit=subprocess.check_output(['git','-C',str(a.dump),'rev-parse','HEAD'],text=True).strip())

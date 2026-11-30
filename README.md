@@ -27,6 +27,6 @@ It must handle device-specific toolchains and hook backports as necessary.
 No automatic flashing; signed/unknown boot layouts are rejected. See main
 workflow. SME is excluded. Kernel boot and root access need device testing.
 
-## Device catalog
+## Translator-only device catalog
 
-See [50 device build profiles](DEVICES.md). Name the selected branch after a device codename (or `device/<codename>` or `dump/<codename>`) for source repository detection. Profiles are candidates, not individually verified builds. Exact source/config and compatibility checks remain mandatory.
+See [50 translator device profiles](DEVICES.md). These profiles are exclusively for translator source lookup; KernelSU Next selection is independent, including for unlisted devices. Name the selected branch after a device codename (or `device/<codename>` or `dump/<codename>`) for source repository detection. Profiles are candidates, not individually verified builds. Exact source/config and compatibility checks remain mandatory.

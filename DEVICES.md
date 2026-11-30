@@ -1,8 +1,8 @@
-# Device build profiles
+# Translator-only device catalog
 
-50 candidate devices mapped to 15 source repositories (14 public LineageOS kernel families and the existing A20s tree). Public family default branches expose the required legacy trap and FPSIMD declarations. This is not a device build or boot certification. Device mappings are starting points; the actual dump must resolve to an exact source commit. No device-specific source or boot image is downloaded by model alone.
+50 candidate devices mapped to 15 source repositories (14 public LineageOS kernel families and the existing A20s tree). Public family default branches expose the required legacy trap and FPSIMD declarations. This catalog is exclusively for MOPS/SVE/SVE2 translator source selection. It does not define KernelSU Next compatibility, versions or device eligibility. This is not a device build or boot certification. Device mappings are starting points; the actual dump must resolve to an exact source commit. No device-specific source or boot image is downloaded by model alone.
 
-Name the dump branch `codename`, `device/codename`, or `dump/codename`. Optional `device.json` can specify `device` and override `source_repo` for a custom kernel. The workflow checks the kernel series, exact commit and configuration; unsupported legacy KernelSU manual hooks still require a device adapter. Stock builds without embedded source identifiers require explicit source metadata.
+Name the dump branch `codename`, `device/codename`, or `dump/codename`. Optional `device.json` can specify `device` and override `source_repo` for a custom kernel. The translator workflow checks the kernel series, exact commit and configuration. KernelSU Next is resolved independently from the detected kernel version, not the catalog; its own integration requirements still apply. Stock builds without embedded source identifiers require explicit source metadata.
 
 | Device | Codename | Kernel family | Source |
 |---|---|---|---|
