@@ -58,11 +58,18 @@ static int mops_handler(struct pt_regs *regs, u32 insn)
 	else
 		src = regs->regs[s];
 
+	/* Tagged addresses have different overlap semantics. Refuse them rather
+	 * than choosing the wrong copy direction or crossing a tag boundary.
+	 */
+	if ((dst >> 56) || (!fill && (src >> 56)))
+		return 1;
+
 	/* CPYP prepares direction and end pointers without touching memory.
 	 * This avoids a partially completed reverse prologue on fault/retry.
 	 */
 	if (move && !stage) {
-		if (remaining && (dst > ULONG_MAX - remaining || src > ULONG_MAX - remaining))
+		if (remaining && (dst > ULONG_MAX - remaining || src > ULONG_MAX - remaining ||
+				  ((dst + remaining) >> 56) || ((src + remaining) >> 56)))
 			return 1;
 		backward = dst > src && dst - src < remaining;
 		regs->regs[n] = remaining;
@@ -77,7 +84,8 @@ static int mops_handler(struct pt_regs *regs, u32 insn)
 	}
 	backward = move && (regs->pstate & PSR_N_BIT);
 	if (remaining && (backward ? (dst < remaining || src < remaining) :
-			  (dst > ULONG_MAX - remaining || (!fill && src > ULONG_MAX - remaining))))
+			  (dst > ULONG_MAX - remaining || ((dst + remaining) >> 56) ||
+			   (!fill && (src > ULONG_MAX - remaining || ((src + remaining) >> 56))))))
 		return 1;
 
 	if (stage == 0)

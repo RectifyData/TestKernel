@@ -110,12 +110,56 @@ static void sve_cases(void){
   v[0]=0x1234;assert(!sve_emu_handler(&r,0x04213840)&&v[0]==((__uint128_t)0x1234^v[1]^v[2]));
   v[0]=0x1234;assert(!sve_emu_handler(&r,0x04613840)&&v[0]==((__uint128_t)0x1234^(v[1]&~v[2])));
   assert(saves==6&&loads==6&&preempt_depth==0);
+  /* Assembler-verified instruction words; compare lane results independently. */
+  for(unsigned size=0;size<4;size++){
+    unsigned bits=8u<<size;unsigned long mask=~0UL>>(64-bits);
+    __uint128_t expected=0;
+    v[1]=((__uint128_t)0x123456789abcdef0UL<<64)|0xff00ff00ff00ff00UL;
+    v[2]=((__uint128_t)0xfedcba9876543210UL<<64)|0x0102010201020102UL;
+    for(unsigned op=0;op<3;op++){
+      expected=0;
+      for(unsigned i=0;i<128;i+=bits){
+        unsigned long x=(unsigned long)(v[1]>>i)&mask,y=(unsigned long)(v[2]>>i)&mask;
+        unsigned long z=op==0?x+y:op==1?x-y:x*y;
+        expected|=(__uint128_t)(z&mask)<<i;
+      }
+      u32 enc=op==0?0x04220020:op==1?0x04220420:0x04226020;
+      assert(!sve_emu_handler(&r,enc|(size<<22))&&v[0]==expected);
+    }
+    r.regs[1]=0xdeadbeef12345678UL;expected=0;
+    for(unsigned i=0;i<128;i+=bits)expected|=(__uint128_t)(r.regs[1]&mask)<<i;
+    assert(!sve_emu_handler(&r,0x05203820|(size<<22))&&v[0]==expected);
+    expected=0;
+    for(unsigned i=0;i<128;i+=bits)expected|=((v[1]>>(128-bits-i))&mask)<<i;
+    assert(!sve_emu_handler(&r,0x05383820|(size<<22))&&v[0]==expected);
+    assert(!sve_emu_handler(&r,0x0420e3e0|(size<<22))&&r.regs[0]==128/bits);
+    assert(!sve_emu_handler(&r,0x043fe3e0|(size<<22))&&r.regs[0]==17*(128/bits));
+  }
+  v[0]=0x1234;assert(!sve_emu_handler(&r,0x04213c40)&&v[0]==(((__uint128_t)0x1234&v[2])|(v[1]&~v[2])));
+  __uint128_t expected=0;
+  for(unsigned i=0;i<128;i+=64){unsigned long x=(unsigned long)(v[1]>>i),y=(unsigned long)(v[2]>>i);expected|=(__uint128_t)(x^((y<<1)|(y>>63)))<<i;}
+  assert(!sve_emu_handler(&r,0x4522f420)&&v[0]==expected);
+  for(unsigned i=0;i<32;i++)src[i]=(u8)(i*13+7);
+  r.regs[1]=(unsigned long)src;
+  assert(!sve_emu_handler(&r,0x85804020));memcpy(&expected,src,16);assert(v[0]==expected);
+  r.regs[1]=(unsigned long)dst;memset(dst,0x77,32);
+  assert(!sve_emu_handler(&r,0xe5804020));assert(!memcmp(dst,src,16)&&dst[16]==0x77);
+  r.sp=(unsigned long)(src+16);
+  assert(!sve_emu_handler(&r,0x85bf5fe2)&&v[2]==expected);
+  unsigned long prev=r.pc;r.regs[1]=(unsigned long)src;v[0]=0x42;bad_read=(unsigned long)(src+5);
+  assert(!sve_emu_handler(&r,0x85804020)&&v[0]==0x42&&r.pc==prev&&fault==bad_read);
+  bad_read=0;assert(!sve_emu_handler(&r,0x85804020)&&v[0]==expected);
+  r.regs[1]=(unsigned long)dst;bad_write=(unsigned long)(dst+4);prev=r.pc;
+  assert(!sve_emu_handler(&r,0xe5804020)&&r.pc==prev&&fault==bad_write);
+  bad_write=0;assert(!sve_emu_handler(&r,0xe5804020)&&!memcmp(dst,src,16));
+  r.regs[1]=0xff00000000000000UL;assert(sve_emu_handler(&r,0x85804020)==1);
+  assert(preempt_depth==0);
   unsigned long pc=r.pc;assert(sve_emu_handler(&r,0x2518e3e0)==1&&r.pc==pc); /* PTRUE unsupported */
   r.pstate=PSR_MODE32_BIT;assert(sve_emu_handler(&r,0x04bf5020)==1);
   r.pstate=1;assert(sve_emu_handler(&r,0x04bf5020)==1);r.pstate=0;
   fs=0;assert(sve_emu_handler(&r,0x04bf5020)==1);fs=USER_DS;
   unsigned old=registered;assert(!sve_emu_init()&&registered==old);
-  assert(sve_emu_setup(NULL)==-EINVAL);assert(!sve_emu_setup("1"));assert(!sve_emu_init()&&registered==old+9);
+  assert(sve_emu_setup(NULL)==-EINVAL);assert(!sve_emu_setup("1"));assert(!sve_emu_init()&&registered==old+20);
 }
 int main(void){
   unsigned long lens[]={0,1,4095,4096,4097,8192,8199};
@@ -138,8 +182,9 @@ int main(void){
   assert(mops_handler(&r,0x1d011440)==1);assert(mops_handler(&r,0x19010441)==1);assert(mops_handler(&r,0x19011440)==1);
   assert(mops_handler(&r,0x19410440)==1);r.regs[0]=ULONG_MAX-1;r.regs[2]=64;assert(mops_handler(&r,0x19010440)==1);
   assert(mops_setup(NULL)==-EINVAL);assert(mops_init()==0&&registered==0);assert(!mops_setup("1"));assert(!mops_init()&&registered==9);
+  r.regs[0]=0xab00000000000100UL;r.regs[2]=1;assert(mops_handler(&r,0x1d010440)==1);
   move_cases();sve_cases();
-  puts("PASS: copy/fill, 21 overlap cases, reverse fault/retry, SVE/SVE2 operations, mode guards, opt-in");
+  puts("PASS: copy/fill, 21 overlap cases, reverse fault/retry, SVE/SVE2 arithmetic, memory, scalar counts, fault paths, mode guards, opt-in");
 }
 TEST
 cc -std=gnu99 -Wall -Wextra -Werror -I "$tmp/stubs" -I "$root/arch/arm64/kernel" "$tmp/test.c" -o "$tmp/test"
