@@ -1,0 +1,26 @@
+name: Translator safety checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/translator-safety.yml'
+      - '.github/workflows/patch-device-boot.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fd8e4ea04305138bd4ed5bd6c80fd24b394172b7
+          persist-credentials: false
+      - name: Validate source bundle and host regression tests
+        run: |
+          python3 -m py_compile *.py
+          bash -n build-auto.sh integrate-ksu.sh test-emulators.sh
+          python3 test-repack.py
+          python3 test-catalog.py
+          python3 test-safety.py
+          bash test-emulators.sh

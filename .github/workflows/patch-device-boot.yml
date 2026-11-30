@@ -31,13 +31,15 @@ jobs:
       - name: Checkout generic patches
         uses: actions/checkout@v4
         with:
-          ref: a83eb8f823672af27fc98a01b4ec2495345d8f9c
+          ref: fd8e4ea04305138bd4ed5bd6c80fd24b394172b7
           path: patches
           persist-credentials: false
-      - name: Test repacker and translator catalog
+      - name: Test repacker, translator catalog and safety gates
         run: |
           python3 patches/test-repack.py
           python3 patches/test-catalog.py
+          python3 patches/test-safety.py
+          bash patches/test-emulators.sh
       - name: Detect boot image, kernel version and matching source
         id: device
         env:
@@ -105,18 +107,21 @@ jobs:
           args=()
           if [[ "$ENABLE" == true ]]; then args+=(--enable); fi
           python3 patches/repack-boot.py dump/boot.img built/kernel result/boot-patched.img --partition-size "$PARTITION_SIZE" "${args[@]}"
+          python3 patches/verify-config.py device-plan/kernel.config built/kernel.config result/config-diff.json
           cp built/kernel.config result/kernel.config
           python3 - <<'PY'
           import hashlib,json,os
           from pathlib import Path
           def sha(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()
           report = json.loads(Path('device-plan/plan.json').read_text())
-          report.update(patches_commit='a83eb8f823672af27fc98a01b4ec2495345d8f9c', kernelsu=json.loads(Path('device-plan/ksu.json').read_text()),
+          if sha('dump/boot.img') != report['original_boot_sha256']:
+              raise SystemExit('Original boot dump changed during build')
+          report.update(patches_commit='fd8e4ea04305138bd4ed5bd6c80fd24b394172b7', kernelsu=json.loads(Path('device-plan/ksu.json').read_text()),
                         replacement_kernel_sha256=sha('built/kernel'),patched_boot_sha256=sha('result/boot-patched.img'),
                         emulation_requested=os.environ['ENABLE']=='true',device_boot_verified=False)
           Path('result/build-report.json').write_text(json.dumps(report,indent=2)+'\n')
           PY
-          (cd result && sha256sum boot-patched.img kernel.config build-report.json > SHA256SUMS)
+          (cd result && sha256sum boot-patched.img kernel.config build-report.json config-diff.json > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: patched-boot
@@ -141,5 +146,5 @@ jobs:
           gh release create "patched-boot-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --target "$GITHUB_SHA" --prerelease \
             --title "Experimental patched boot #${GITHUB_RUN_NUMBER}" \
-            --notes "Source-built experimental MOPS/SVE/SVE2 subset and dynamically resolved KernelSU Next; no SME. Device boot not tested. Inspect build-report.json before use." \
-            result/boot-patched.img result/kernel.config result/build-report.json result/SHA256SUMS
+            --notes "Source-built experimental MOPS/SVE/SVE2 subset and dynamically resolved KernelSU Next; no SME. EXPERIMENTAL: no hardware boot validation. Translator activation is opt-in and not full ISA support. Inspect build-report.json and config-diff.json; retain original boot for recovery." \
+            result/boot-patched.img result/kernel.config result/build-report.json result/config-diff.json result/SHA256SUMS

@@ -21,3 +21,7 @@ bootability. Successful outputs are uploaded and published as a prerelease.
 ## Translator-only device profiles
 
 The [device catalog](https://github.com/RectifyData/test/blob/generic-patches/DEVICES.md) lists 50 candidate devices for MOPS/SVE/SVE2 translator patching only. KernelSU Next is selected independently of this catalog and is not restricted to these devices. Name your dump branch after the device codename, for example `device/a20s` or `device/beyond2lte`. The workflow automatically selects the mapped source repository, still requiring exact source commit/configuration and compatible KernelSU hooks. None of the new profiles has been individually compiled or boot-tested.
+
+## Conservative translator activation
+
+The translator is disabled at runtime by default. Explicit activation requires `enable_emulation: true`, `accept_experimental_translator: true`, the original `boot_sha256`, and actual `boot_partition_bytes` in device.json. Existing translator flags, native SVE/SME, conflicting sources, protected configuration changes or failed tests halt the workflow. Releases include config-diff.json and are experimental; no hardware compatibility is certified. Keep your original boot image for recovery. KernelSU selection remains independent.
