@@ -1657,7 +1657,7 @@ static struct kobject *fuse_kobj;
 static ssize_t fuse_bpf_show(struct kobject *kobj,
 			      struct kobj_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "supported\n");
+	return scnprintf(buf, PAGE_SIZE, "supported\n");
 }
 
 static struct kobj_attribute fuse_bpf_attr = __ATTR_RO(fuse_bpf);
@@ -1675,7 +1675,7 @@ static const struct attribute_group fuse_bpf_features_group = {
 static ssize_t bpf_prog_type_fuse_show(struct kobject *kobj,
 				       struct kobj_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "%d\n", BPF_PROG_TYPE_FUSE);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", BPF_PROG_TYPE_FUSE);
 }
 
 static struct kobj_attribute bpf_prog_type_fuse_attr =
