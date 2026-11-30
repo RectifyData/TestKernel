@@ -1,33 +1,28 @@
-# Generic ARM64 emulator patch bundle
+# Dynamic device boot patch workflow
 
-This branch contains source patches, not a universal binary patcher. The
-workflow on main takes only a dump branch name. The branch must contain:
+Only one GitHub Actions input: the branch containing boot.img. The workflow
+reads the Android header, extracts the gzip ARM64 Image and embedded IKCONFIG,
+detects the Linux release/compiler, and resolves the source commit from the
+kernel Git suffix when available. It never guesses source from kernel version.
 
-- boot.img (unwrapped Android boot image)
-- device.json with matching source_commit (40-character commit SHA in this
-  repository), boot_sha256, boot_partition_bytes, and optionally
-  enable_emulation (false by default)
-- build-patched-kernel.sh (device-specific build adapter). It receives
-  KERNEL_SOURCE and OUTPUT_DIR as environment variables. It must enable
-  CONFIG_ARM64_MOPS_EMULATION=y and CONFIG_ARM64_SVE_EMULATION=y, build the
-  exact kernel and emit OUTPUT_DIR/kernel and OUTPUT_DIR/kernel.config.
-  The kernel payload must match the original kernel format, including
-  appended DTBs where applicable. Preserve the device's configuration and
-  use the correct toolchain; never transplant an unrelated kernel.
+Optional device.json: source_repo (public GitHub owner/repo), source_commit
+(exact commit or resolvable hash), boot_sha256, boot_partition_bytes,
+enable_emulation (default false). If the dump lacks a Git suffix, exact source
+metadata is required. If IKCONFIG is absent, provide kernel.config. Without
+partition size metadata, the original dump length is a conservative limit.
 
-Example device.json:
-```json
-{"source_commit":"<matching 40-character SHA>","boot_sha256":"<SHA-256 of boot.img>","boot_partition_bytes":33554432,"enable_emulation":false}
-```
-The size is only an example: use the device's actual boot partition size.
+KernelSU Next is resolved per run: Linux below 5.10 selects upstream legacy
+HEAD, >=5.10 selects latest stable release tag. The exact upstream commit is
+recorded. This is not a universal kernel backport: generic emulator code needs
+legacy-compatible ARM64 trap/FPSIMD interfaces, and legacy KSU needs compatible
+manual hooks. A newer legacy commit can require additional compatibility fixes.
+If unsupported, the run fails instead of substituting old KSU or another kernel.
 
-The workflow builds on a fresh checkout, applies the generic source files,
-checks both config symbols, and repacks supported unsigned boot v0–v4
-images with gzip-compressed ARM64 Image payloads and identical appended
-metadata/DTBs. It preserves ramdisk, separate DTB and other parsed sections. It
-refuses AVB footers, v4 signatures, unknown vendor trailers, invalid layouts
-and mismatched compression. An unlocked bootloader or device-specific
-signing may still be required. No flashing or bootability certification.
-
-No matching source = no safe patch. MOPS and SVE/SVE2 remain experimental
-subsets; SME is not included. See the kernel's MOPS-EMU.md.
+The automatic builder uses original config plus emulator/KSU switches,
+detects GCC 4.9 or Clang, builds Image, and preserves original gzip trailer
+(appended device DTBs). Optional build-patched-kernel.sh receives KERNEL_SOURCE,
+OUTPUT_DIR, DEVICE_PLAN, KSU_TRACK, KSU_COMMIT and KERNEL_COMPILER, and must
+produce kernel, kernel.config and vmlinux without replacing selected KSU.
+It must handle device-specific toolchains and hook backports as necessary.
+No automatic flashing; signed/unknown boot layouts are rejected. See main
+workflow. SME is excluded. Kernel boot and root access need device testing.
