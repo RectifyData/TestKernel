@@ -58,9 +58,6 @@
 					   overrides the coredump filter bits */
 #define MADV_DODUMP	17		/* Clear the MADV_DONTDUMP flag */
 
-#define MADV_WIPEONFORK 18		/* Zero child memory on fork */
-#define MADV_KEEPONFORK 19		/* Undo MADV_WIPEONFORK */
-
 /* compatibility flags */
 #define MAP_FILE	0
 

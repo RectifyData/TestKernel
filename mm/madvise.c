@@ -79,21 +79,6 @@ static long madvise_behavior(struct vm_area_struct *vma,
 		}
 		new_flags &= ~VM_DONTCOPY;
 		break;
-	case MADV_WIPEONFORK:
-		if (!VM_WIPEONFORK || vma->vm_file ||
-		    (vma->vm_flags & (VM_SHARED | VM_SPECIAL | VM_HUGETLB))) {
-			error = -EINVAL;
-			goto out;
-		}
-		new_flags |= VM_WIPEONFORK;
-		break;
-	case MADV_KEEPONFORK:
-		if (!VM_WIPEONFORK) {
-			error = -EINVAL;
-			goto out;
-		}
-		new_flags &= ~VM_WIPEONFORK;
-		break;
 	case MADV_DONTDUMP:
 		new_flags |= VM_DONTDUMP;
 		break;
@@ -638,8 +623,6 @@ madvise_behavior_valid(int behavior)
 #endif
 	case MADV_DONTDUMP:
 	case MADV_DODUMP:
-	case MADV_WIPEONFORK:
-	case MADV_KEEPONFORK:
 		return true;
 
 	default:

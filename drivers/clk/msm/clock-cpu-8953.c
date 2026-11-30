@@ -15,7 +15,6 @@
 
 #include <linux/kernel.h>
 #include <linux/module.h>
-#include <linux/init.h>
 #include <linux/io.h>
 #include <linux/err.h>
 #include <linux/clk.h>
@@ -858,37 +857,6 @@ static struct notifier_block clock_panic_notifier = {
 
 static unsigned long pwrcl_boot_rate = 883200000;
 
-/* Experimental, explicitly opted in at boot. Never increase voltage corners. */
-static bool a20s_oc;
-static int __init a20s_oc_setup(char *str)
-{
-	a20s_oc = str && !strcmp(str, "1");
-	return 1;
-}
-__setup("a20s.oc=", a20s_oc_setup);
-
-static void a20s_try_oc(struct platform_device *pdev, int speed_bin)
-{
-	struct clk *pwr = &a53_pwr_clk.c, *perf = &a53_perf_clk.c;
-	struct clk *cci = &cci_clk.c;
-	unsigned long target = 1843200000UL;
-
-	if (!a20s_oc)
-		return;
-	if (!of_machine_is_compatible("qcom,sdm450") || speed_bin != 6 ||
-	    pwr->num_fmax != 6 || perf->num_fmax != 6 || cci->num_fmax != 6 ||
-	    pwr->fmax[5] != 1804800000UL || perf->fmax[5] != 1804800000UL ||
-	    cci->fmax[5] != 721920000UL || target > apcs_hf_pll.max_rate) {
-		dev_warn(&pdev->dev, "A20s OC skipped: unexpected silicon bin or clock plan\n");
-		return;
-	}
-	/* Keep stock lower OPPs, voltage corner and thermal control. */
-	pwr->fmax[5] = target;
-	perf->fmax[5] = target;
-	cci->fmax[5] = CCI_RATE(target);
-	dev_warn(&pdev->dev, "A20s experimental 1843.2 MHz CPU / 737.28 MHz CCI enabled; stability unverified\n");
-}
-
 static int clock_cpu_probe(struct platform_device *pdev)
 {
 	int speed_bin, version, rc, cpu, mux_id;
@@ -936,8 +904,6 @@ static int clock_cpu_probe(struct platform_device *pdev)
 			return rc;
 		}
 	}
-
-	a20s_try_oc(pdev, speed_bin);
 
 	/* Debug Mux */
 	virt_bases[APCS0_DBG_BASE] = devm_ioremap(&pdev->dev, GLB_DIAG, SZ_8);

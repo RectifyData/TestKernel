@@ -16,7 +16,6 @@ report={"kernel_version":".".join(re.search(r"^"+k+r"\s*=\s*(\d+)",source("Makef
 "config":{x:enabled(x) for x in ("BPF","BPF_SYSCALL","BPF_JIT","CGROUP_BPF","CGROUP_PIDS","PSI","ASHMEM","ANDROID_BINDER_IPC","COMPAT","MEMCG","SECCOMP_FILTER","EXT4_FS","EXT4_FS_SECURITY","FS_ENCRYPTION","DM_CRYPT","ION_MSM","SYNC_FILE","USB_CONFIGFS_F_FS","USB_CONFIGFS_F_MTP","USB_CONFIGFS_F_PTP")},
 "bpf_uapi_tokens":{x:bool(re.search(r"\b"+x+r"\b",bpf)) for x in symbols},
 "binder_uapi_tokens":{x:bool(re.search(r"\b"+x+r"\b",binder)) for x in bind},
-"madvise_wipeonfork_source":all(x in source(p) for p,x in [("mm/madvise.c","case MADV_WIPEONFORK:"),("kernel/fork.c","VM_WIPEONFORK"),("include/uapi/asm-generic/mman-common.h","MADV_WIPEONFORK")]),
 "runtime_tested":False,"android17_boot_verified":False,"note":"Header token presence does not prove syscall or HAL behavior. Missing tokens identify backport candidates, not necessarily boot blockers."}
 Path(sys.argv[2]).write_text(json.dumps(report,indent=2)+"\n")
 print(json.dumps(report,indent=2))

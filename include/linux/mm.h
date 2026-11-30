@@ -188,12 +188,6 @@ extern unsigned int kobjsize(const void *objp);
 #define VM_HUGETLB	0x00400000	/* Huge TLB Page VM */
 #define VM_ARCH_1	0x01000000	/* Architecture-specific flag */
 #define VM_ARCH_2	0x02000000
-/* ARM64 legacy backport: this architecture does not use VM_ARCH_2. */
-#ifdef CONFIG_ARM64
-#define VM_WIPEONFORK	VM_ARCH_2
-#else
-#define VM_WIPEONFORK	0UL
-#endif
 #define VM_DONTDUMP	0x04000000	/* Do not include in the core dump */
 
 #ifdef CONFIG_MEM_SOFT_DIRTY
