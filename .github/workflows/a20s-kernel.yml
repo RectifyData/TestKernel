@@ -27,7 +27,7 @@ jobs:
           git -C "$tc" checkout --detach FETCH_HEAD
           sed -i '1s|^#!/usr/bin/python$|#!/usr/bin/env python3|' "$tc/bin/aarch64-linux-android-gcc"
           echo "CROSS_COMPILE=$tc/bin/aarch64-linux-android-" >> "$GITHUB_ENV"
-      - name: Test MOPS emulator with host stubs
+      - name: Test MOPS and SVE emulator subsets with host stubs
         run: bash scripts/a20s/test-mops-emu.sh
       - name: Compile kernel
         env:
@@ -65,4 +65,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s GSI kernel ${GITHUB_SHA:0:8}" --notes "Raw ARM64 kernel build for Galaxy A20s GSI bring-up. KernelSU-Next v3.4.0-legacy (33294), verified compile flags and linked version tag, initial manager discovery at boot completion. SELinux permissive. SM-A207F/M boot has not been tested. Raw kernel payloads are included. AnyKernel3 is included only if the previous payload identity validates; see installer-status.txt. Raw Image is not a boot.img. Flashing and boot remain untested. Use official 3.4.0 manager build 33294; runtime detection not verified."
+          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s GSI kernel ${GITHUB_SHA:0:8}" --notes "Raw ARM64 kernel build for Galaxy A20s GSI bring-up. Experimental opt-in partial MOPS and 128-bit SVE/SVE2 emulators; disabled by default; no HWCAP spoofing. No SME. Hardware validation pending. KernelSU-Next v3.4.0-legacy (33294), verified compile flags and linked version tag, initial manager discovery at boot completion. SELinux permissive. SM-A207F/M boot has not been tested. Raw kernel payloads are included. AnyKernel3 is included only if the previous payload identity validates; see installer-status.txt. Raw Image is not a boot.img. Flashing and boot remain untested. Use official 3.4.0 manager build 33294; runtime detection not verified."

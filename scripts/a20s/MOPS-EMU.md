@@ -1,29 +1,31 @@
-# Experimental ARM64 MOPS emulation
+# Experimental EL0 ISA emulation
 
-The A20s kernel can compile a limited EL0 instruction emulator with
-CONFIG_ARM64_MOPS_EMULATION=y. It is off at runtime unless the kernel command
-line contains a20s.mops=1. It does not modify HWCAP or CPU identification.
+Compile CONFIG_ARM64_MOPS_EMULATION=y and CONFIG_ARM64_SVE_EMULATION=y.
+Both handlers are disabled at runtime by default. Enable separately using
+a20s.mops=1 and a20s.sve=1 on the kernel command line.
 
-Supported: ordinary CPYFP/CPYFM/CPYFE and SETP/SETM/SETE using option B
-(advancing pointers, nonnegative remaining length). The handler uses normal
-checked user accesses, at most one page per trap, and reports faults through
-the existing ARM64 fault notification helper. The main stage can return to
-the same instruction for another page. The existing undefined-instruction
-handler rejects unimplemented encodings.
+## MOPS
+Ordinary CPYFP/CPYFM/CPYFE, CPYP/CPYM/CPYE and SETP/SETM/SETE, option B.
+CPYP selects reverse copying for overlapping ranges where the destination
+is higher than the source, and prepares end pointers without memory access.
+Each later trap copies at most one page with normal checked user accesses.
+This is a subset, not full FEAT_MOPS: hinted/tagged variants, tagged-address
+overlap semantics and full architectural exception/restart semantics are not
+implemented. Real EL0 fault/restart behavior needs hardware testing.
 
-Not implemented: overlapping memmove CPYP/CPYM/CPYE, hinted and tag-setting
-forms, full architecture exception semantics, SVE/SVE2/SME register state,
-vector/matrix execution or their signal/ptrace ABIs. This is not full FEAT_MOPS
-and must never advertise HWCAP2_MOPS. Performance and real device behavior
-are untested. Kernel mode and AArch32 are deliberately excluded.
+## SVE/SVE2
+Fixed 128-bit vector length. Supported SVE: RDVL, ADDVL, ADDPL,
+unpredicated MOVPRFX, AND, ORR and EOR. Supported SVE2: EOR3 and BCAX.
+At 128 bits the vector registers alias FPSIMD; existing per-task FPSIMD
+save/load and preemption protection maintain state. No predicate registers,
+FFR, predicated operations, vector memory instructions, SVE prctl/signal
+or ptrace ABI, or SME. Unsupported encodings still result in SIGILL.
+No CPU capabilities are spoofed. This cannot be described as complete SVE.
 
-The host test runs the actual C handler using mocked kernel interfaces.
-It checks register updates, bytes copied or filled, page boundaries, fault
-progress, rejected instructions and opt-in registration. It cannot validate
-real EL0 exception delivery, uaccess, page faults or kernel compilation.
-
-Run: bash scripts/a20s/test-mops-emu.sh
-
-Architecture references:
-https://www.scs.stanford.edu/~zyedidia/arm64/cpyfp.html
-https://www.scs.stanford.edu/~zyedidia/arm64/setp.html
+Host regression: bash scripts/a20s/test-mops-emu.sh.
+Host tests exercise actual handlers with mocked kernel interfaces; they do
+not validate real trap delivery or kernel/hardware behavior. Instruction
+encodings were checked with the AArch64 assembler. Sources:
+https://www.scs.stanford.edu/~zyedidia/arm64/cpyp.html
+https://www.scs.stanford.edu/~zyedidia/arm64/sveindex.html
+https://www.kernel.org/doc/html/latest/arch/arm64/sve.html

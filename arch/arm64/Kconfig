@@ -1024,6 +1024,14 @@ config ARM64_MOPS_EMULATION
 	  AArch64 CPYF and SET instructions. Requires a20s.mops=1 at boot.
 	  Does not advertise CPU features or support the full MOPS ISA.
 
+config ARM64_SVE_EMULATION
+	bool "Experimental fixed-128-bit userspace SVE/SVE2 subset"
+	default n
+	help
+	  Emulate a limited set of unpredicated SVE/SVE2 instructions using
+	  existing FPSIMD context. Requires a20s.sve=1 at boot. Does not
+	  advertise SVE/SVE2 HWCAP or implement predicates or their ABI.
+
 menu "ARMv8.2 architectural features"
 
 config ARM64_UAO
