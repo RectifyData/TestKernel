@@ -78,7 +78,6 @@ struct pid_link
 };
 
 extern const struct file_operations pidfd_fops;
-struct pid *pidfd_get_pid(unsigned int fd, unsigned int *flags);
 
 static inline struct pid *get_pid(struct pid *pid)
 {

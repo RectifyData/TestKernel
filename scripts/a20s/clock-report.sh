@@ -15,14 +15,3 @@ for p in /sys/class/devfreq/*; do
     [ ! -r "$p/$f" ] || { printf '%s: ' "$f"; cat "$p/$f"; }
   done
 done
-
-echo "=== Thermal readings (kernel units) ==="
-for p in /sys/class/thermal/thermal_zone*; do
-  [ -r "$p/type" ] && [ -r "$p/temp" ] || continue
-  printf '%s ' "$(cat "$p/type")"; cat "$p/temp"
-  for t in "$p"/trip_point_*_temp; do
-    [ -r "$t" ] || continue
-    printf '  %s: ' "${t##*/}"; cat "$t"
-  done
-done
-printf 'Kernel command line: '; cat /proc/cmdline

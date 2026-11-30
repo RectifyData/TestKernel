@@ -551,25 +551,12 @@ static void fuse_adjust_compat(struct fuse_conn *fc, struct fuse_args *args)
 	}
 }
 
-static struct fuse_req *fuse_get_req_force(struct fuse_conn *fc)
-{
-	struct fuse_req *req;
-
-	atomic_inc(&fc->num_waiting);
-	req = __fuse_request_alloc(0, GFP_KERNEL | __GFP_NOFAIL);
-	BUG_ON(!req);
-	fuse_req_init_context(req);
-	__set_bit(FR_WAITING, &req->flags);
-	__set_bit(FR_FORCE, &req->flags);
-	return req;
-}
-
 ssize_t fuse_simple_request(struct fuse_conn *fc, struct fuse_args *args)
 {
 	struct fuse_req *req;
 	ssize_t ret;
 
-	req = args->force ? fuse_get_req_force(fc) : fuse_get_req(fc, 0);
+	req = fuse_get_req(fc, 0);
 	if (IS_ERR(req))
 		return PTR_ERR(req);
 
@@ -578,7 +565,6 @@ ssize_t fuse_simple_request(struct fuse_conn *fc, struct fuse_args *args)
 
 	req->in.h.opcode = args->in.h.opcode;
 	req->in.h.nodeid = args->in.h.nodeid;
-	req->in.h.padding = args->error_in;
 	req->in.numargs = args->in.numargs;
 	memcpy(req->in.args, args->in.args,
 	       args->in.numargs * sizeof(struct fuse_in_arg));
@@ -587,13 +573,11 @@ ssize_t fuse_simple_request(struct fuse_conn *fc, struct fuse_args *args)
 	memcpy(req->out.args, args->out.args,
 	       args->out.numargs * sizeof(struct fuse_arg));
 	fuse_request_send(fc, req);
-	memcpy(args->out.args, req->out.args,
-	       args->out.numargs * sizeof(struct fuse_arg));
 	ret = req->out.h.error;
 	if (!ret) {
 		if (args->out.argvar) {
-			BUG_ON(args->out.numargs == 0);
-			ret = req->out.args[args->out.numargs - 1].size;
+			WARN_ON(args->out.numargs != 1);
+			ret = req->out.args[0].size;
 		}
 
 		if (req->passthrough_filp != NULL)
@@ -1954,23 +1938,6 @@ static ssize_t fuse_dev_do_write(struct fuse_dev *fud,
 
 	fuse_setup_passthrough(fc, req);
 
-#ifdef CONFIG_FUSE_BPF
-	if (!err && !oh.error &&
-	    (req->in.h.opcode == FUSE_LOOKUP ||
-	     req->in.h.opcode == (FUSE_LOOKUP | FUSE_POSTFILTER)) &&
-	    req->out.numargs > 1 && req->out.args[1].value &&
-	    req->out.args[1].size == sizeof(struct fuse_entry_bpf_out)) {
-		struct fuse_entry_bpf_out *out = req->out.args[1].value;
-		struct fuse_entry_bpf *entry =
-			container_of(out, struct fuse_entry_bpf, out);
-
-		int capture_error;
-
-		capture_error = fuse_bpf_capture_entry_files(entry);
-		if (capture_error)
-			req->out.h.error = capture_error;
-	}
-#endif
 
 	spin_lock(&fpq->lock);
 	clear_bit(FR_LOCKED, &req->flags);

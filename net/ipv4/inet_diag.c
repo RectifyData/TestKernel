@@ -27,7 +27,6 @@
 #include <net/inet_hashtables.h>
 #include <net/inet_timewait_sock.h>
 #include <net/inet6_hashtables.h>
-#include <net/bpf_sk_storage.h>
 #include <net/netlink.h>
 
 #include <linux/inet.h>
@@ -94,17 +93,8 @@ void inet_diag_msg_common_fill(struct inet_diag_msg *r, struct sock *sk)
 }
 EXPORT_SYMBOL_GPL(inet_diag_msg_common_fill);
 
-static size_t inet_sk_attr_size(struct sock *sk,
-				const struct inet_diag_req_v2 *req,
-				bool net_admin)
+static size_t inet_sk_attr_size(void)
 {
-	const struct inet_diag_handler *handler;
-	size_t aux = 0;
-
-	handler = inet_diag_table[req->sdiag_protocol];
-	if (handler && handler->idiag_get_aux_size)
-		aux = handler->idiag_get_aux_size(sk, net_admin);
-
 	return	  nla_total_size(sizeof(struct tcp_info))
 		+ nla_total_size(1) /* INET_DIAG_SHUTDOWN */
 		+ nla_total_size(1) /* INET_DIAG_TOS */
@@ -115,7 +105,6 @@ static size_t inet_sk_attr_size(struct sock *sk,
 		+ nla_total_size(SK_MEMINFO_VARS * sizeof(u32))
 		+ nla_total_size(TCP_CA_NAME_MAX)
 		+ nla_total_size(sizeof(struct tcpvegas_info))
-		+ aux
 		+ 64;
 }
 
@@ -161,12 +150,8 @@ errout:
 }
 EXPORT_SYMBOL_GPL(inet_diag_msg_attrs_fill);
 
-#define MAX_DUMP_ALLOC_SIZE \
-	(KMALLOC_MAX_SIZE - SKB_DATA_ALIGN(sizeof(struct skb_shared_info)))
-
 int inet_sk_diag_fill(struct sock *sk, struct inet_connection_sock *icsk,
-		      struct sk_buff *skb, struct netlink_callback *cb,
-		      const struct inet_diag_req_v2 *req,
+		      struct sk_buff *skb, const struct inet_diag_req_v2 *req,
 		      struct user_namespace *user_ns,
 		      u32 portid, u32 seq, u16 nlmsg_flags,
 		      const struct nlmsghdr *unlh,
@@ -174,7 +159,6 @@ int inet_sk_diag_fill(struct sock *sk, struct inet_connection_sock *icsk,
 {
 	const struct tcp_congestion_ops *ca_ops;
 	const struct inet_diag_handler *handler;
-	struct inet_diag_dump_data *cb_data = cb ? cb->data : NULL;
 	int ext = req->idiag_ext;
 	struct inet_diag_msg *r;
 	struct nlmsghdr  *nlh;
@@ -215,15 +199,6 @@ int inet_sk_diag_fill(struct sock *sk, struct inet_connection_sock *icsk,
 	if (ext & (1 << (INET_DIAG_SKMEMINFO - 1)))
 		if (sock_diag_put_meminfo(sk, skb, INET_DIAG_SKMEMINFO))
 			goto errout;
-
-	/*
-	 * RAW sockets might have user-defined protocols assigned,
-	 * so report the one supplied on socket creation.
-	 */
-	if (sk->sk_type == SOCK_RAW) {
-		if (nla_put_u8(skb, INET_DIAG_PROTOCOL, sk->sk_protocol))
-			goto errout;
-	}
 
 	if (!icsk) {
 		handler->idiag_get_info(sk, r, NULL);
@@ -276,10 +251,6 @@ int inet_sk_diag_fill(struct sock *sk, struct inet_connection_sock *icsk,
 
 	handler->idiag_get_info(sk, r, info);
 
-	if (ext & (1 << (INET_DIAG_INFO - 1)) && handler->idiag_get_aux)
-		if (handler->idiag_get_aux(sk, net_admin, skb) < 0)
-			goto errout;
-
 	if (sk->sk_state < TCP_TIME_WAIT) {
 		union tcp_cc_info info;
 		size_t sz = 0;
@@ -294,46 +265,6 @@ int inet_sk_diag_fill(struct sock *sk, struct inet_connection_sock *icsk,
 			goto errout;
 	}
 
-	if (ext & (1 << (INET_DIAG_CLASS_ID - 1))) {
-		u32 classid = 0;
-
-#ifdef CONFIG_SOCK_CGROUP_DATA
-		classid = sock_cgroup_classid(&sk->sk_cgrp_data);
-#endif
-
-		if (nla_put_u32(skb, INET_DIAG_CLASS_ID, classid))
-			goto errout;
-	}
-
-	/* Keep this last so a dump can retry with a larger skb. */
-	if (cb_data && cb_data->bpf_stg_diag) {
-		bool first_nlmsg = (unsigned char *)nlh == skb->data;
-		unsigned int prev_min_dump_alloc;
-		unsigned int total_nla_size = 0;
-		unsigned int msg_len;
-		int err;
-
-		msg_len = skb_tail_pointer(skb) - (unsigned char *)nlh;
-		err = bpf_sk_storage_diag_put(cb_data->bpf_stg_diag, sk, skb,
-					      INET_DIAG_SK_BPF_STORAGES,
-					      &total_nla_size);
-		if (!err)
-			goto out;
-
-		total_nla_size += msg_len;
-		prev_min_dump_alloc = cb->min_dump_alloc;
-		if (total_nla_size > prev_min_dump_alloc)
-			cb->min_dump_alloc = min_t(u32, total_nla_size,
-						   MAX_DUMP_ALLOC_SIZE);
-
-		if (!first_nlmsg)
-			goto errout;
-		if (cb->min_dump_alloc > prev_min_dump_alloc)
-			goto errout;
-
-		WARN_ON_ONCE(total_nla_size <= prev_min_dump_alloc);
-	}
-
 out:
 	nlmsg_end(skb, nlh);
 	return 0;
@@ -346,14 +277,13 @@ EXPORT_SYMBOL_GPL(inet_sk_diag_fill);
 
 static int inet_csk_diag_fill(struct sock *sk,
 			      struct sk_buff *skb,
-			      struct netlink_callback *cb,
 			      const struct inet_diag_req_v2 *req,
 			      struct user_namespace *user_ns,
 			      u32 portid, u32 seq, u16 nlmsg_flags,
 			      const struct nlmsghdr *unlh,
 			      bool net_admin)
 {
-	return inet_sk_diag_fill(sk, inet_csk(sk), skb, cb, req, user_ns,
+	return inet_sk_diag_fill(sk, inet_csk(sk), skb, req, user_ns,
 				 portid, seq, nlmsg_flags, unlh, net_admin);
 }
 
@@ -433,7 +363,6 @@ static int inet_req_diag_fill(struct sock *sk, struct sk_buff *skb,
 }
 
 static int sk_diag_fill(struct sock *sk, struct sk_buff *skb,
-			struct netlink_callback *cb,
 			const struct inet_diag_req_v2 *r,
 			struct user_namespace *user_ns,
 			u32 portid, u32 seq, u16 nlmsg_flags,
@@ -447,7 +376,7 @@ static int sk_diag_fill(struct sock *sk, struct sk_buff *skb,
 		return inet_req_diag_fill(sk, skb, portid, seq,
 					  nlmsg_flags, unlh, net_admin);
 
-	return inet_csk_diag_fill(sk, skb, cb, r, user_ns, portid, seq,
+	return inet_csk_diag_fill(sk, skb, r, user_ns, portid, seq,
 				  nlmsg_flags, unlh, net_admin);
 }
 
@@ -500,7 +429,6 @@ int inet_diag_dump_one_icsk(struct inet_hashinfo *hashinfo,
 			    const struct nlmsghdr *nlh,
 			    const struct inet_diag_req_v2 *req)
 {
-	bool net_admin = netlink_net_capable(in_skb, CAP_NET_ADMIN);
 	struct net *net = sock_net(in_skb->sk);
 	struct sk_buff *rep;
 	struct sock *sk;
@@ -510,16 +438,17 @@ int inet_diag_dump_one_icsk(struct inet_hashinfo *hashinfo,
 	if (IS_ERR(sk))
 		return PTR_ERR(sk);
 
-	rep = nlmsg_new(inet_sk_attr_size(sk, req, net_admin), GFP_KERNEL);
+	rep = nlmsg_new(inet_sk_attr_size(), GFP_KERNEL);
 	if (!rep) {
 		err = -ENOMEM;
 		goto out;
 	}
 
-	err = sk_diag_fill(sk, rep, NULL, req,
+	err = sk_diag_fill(sk, rep, req,
 			   sk_user_ns(NETLINK_CB(in_skb).sk),
 			   NETLINK_CB(in_skb).portid,
-			   nlh->nlmsg_seq, 0, nlh, net_admin);
+			   nlh->nlmsg_seq, 0, nlh,
+			   netlink_net_capable(in_skb, CAP_NET_ADMIN));
 	if (err < 0) {
 		WARN_ON(err == -EMSGSIZE);
 		nlmsg_free(rep);
@@ -886,7 +815,7 @@ static int inet_csk_diag_dump(struct sock *sk,
 	if (!inet_diag_bc_sk(bc, sk))
 		return 0;
 
-	return inet_csk_diag_fill(sk, skb, cb, r,
+	return inet_csk_diag_fill(sk, skb, r,
 				  sk_user_ns(NETLINK_CB(cb->skb).sk),
 				  NETLINK_CB(cb->skb).portid,
 				  cb->nlh->nlmsg_seq, NLM_F_MULTI, cb->nlh,
@@ -1033,7 +962,7 @@ skip_listen_ht:
 			if (!inet_diag_bc_sk(bc, sk))
 				goto next_normal;
 
-			res = sk_diag_fill(sk, skb, cb, r,
+			res = sk_diag_fill(sk, skb, r,
 					   sk_user_ns(NETLINK_CB(cb->skb).sk),
 					   NETLINK_CB(cb->skb).portid,
 					   cb->nlh->nlmsg_seq, NLM_F_MULTI,
@@ -1063,11 +992,8 @@ static int __inet_diag_dump(struct sk_buff *skb, struct netlink_callback *cb,
 			    struct nlattr *bc)
 {
 	const struct inet_diag_handler *handler;
-	u32 prev_min_dump_alloc;
 	int err = 0;
 
-again:
-	prev_min_dump_alloc = cb->min_dump_alloc;
 	handler = inet_diag_lock_handler(r->sdiag_protocol);
 	if (!IS_ERR(handler))
 		handler->dump(skb, cb, r, bc);
@@ -1075,84 +1001,18 @@ again:
 		err = PTR_ERR(handler);
 	inet_diag_unlock_handler(handler);
 
-	if (!skb->len && cb->min_dump_alloc > prev_min_dump_alloc) {
-		err = pskb_expand_head(skb, 0, cb->min_dump_alloc, GFP_KERNEL);
-		if (!err)
-			goto again;
-	}
-
 	return err ? : skb->len;
 }
 
 static int inet_diag_dump(struct sk_buff *skb, struct netlink_callback *cb)
 {
-	struct inet_diag_dump_data *cb_data = cb->data;
+	int hdrlen = sizeof(struct inet_diag_req_v2);
+	struct nlattr *bc = NULL;
 
-	return __inet_diag_dump(skb, cb, nlmsg_data(cb->nlh),
-				cb_data->inet_diag_nla_bc);
-}
+	if (nlmsg_attrlen(cb->nlh, hdrlen))
+		bc = nlmsg_find_attr(cb->nlh, hdrlen, INET_DIAG_REQ_BYTECODE);
 
-static int __inet_diag_dump_start(struct netlink_callback *cb, int hdrlen)
-{
-	const struct nlmsghdr *nlh = cb->nlh;
-	struct inet_diag_dump_data *cb_data;
-	struct sk_buff *skb = cb->skb;
-	struct nlattr *nla;
-	int rem, err;
-
-	cb_data = kzalloc(sizeof(*cb_data), GFP_KERNEL);
-	if (!cb_data)
-		return -ENOMEM;
-
-	nla_for_each_attr(nla, nlmsg_attrdata(nlh, hdrlen),
-			  nlmsg_attrlen(nlh, hdrlen), rem) {
-		int type = nla_type(nla);
-
-		if (type < __INET_DIAG_REQ_MAX)
-			cb_data->req_nlas[type] = nla;
-	}
-
-	nla = cb_data->inet_diag_nla_bc;
-	if (nla) {
-		err = inet_diag_bc_audit(nla, skb);
-		if (err)
-			goto err_free;
-	}
-
-	nla = cb_data->inet_diag_nla_bpf_stgs;
-	if (nla) {
-		cb_data->bpf_stg_diag = bpf_sk_storage_diag_alloc(nla);
-		if (IS_ERR(cb_data->bpf_stg_diag)) {
-			err = PTR_ERR(cb_data->bpf_stg_diag);
-			goto err_free;
-		}
-	}
-
-	cb->data = cb_data;
-	return 0;
-
-err_free:
-	kfree(cb_data);
-	return err;
-}
-
-static int inet_diag_dump_start(struct netlink_callback *cb)
-{
-	return __inet_diag_dump_start(cb, sizeof(struct inet_diag_req_v2));
-}
-
-static int inet_diag_dump_start_compat(struct netlink_callback *cb)
-{
-	return __inet_diag_dump_start(cb, sizeof(struct inet_diag_req));
-}
-
-static int inet_diag_dump_done(struct netlink_callback *cb)
-{
-	struct inet_diag_dump_data *cb_data = cb->data;
-
-	bpf_sk_storage_diag_free(cb_data->bpf_stg_diag);
-	kfree(cb_data);
-	return 0;
+	return __inet_diag_dump(skb, cb, nlmsg_data(cb->nlh), bc);
 }
 
 static int inet_diag_type2proto(int type)
@@ -1170,9 +1030,10 @@ static int inet_diag_type2proto(int type)
 static int inet_diag_dump_compat(struct sk_buff *skb,
 				 struct netlink_callback *cb)
 {
-	struct inet_diag_dump_data *cb_data = cb->data;
 	struct inet_diag_req *rc = nlmsg_data(cb->nlh);
+	int hdrlen = sizeof(struct inet_diag_req);
 	struct inet_diag_req_v2 req;
+	struct nlattr *bc = NULL;
 
 	req.sdiag_family = AF_UNSPEC; /* compatibility */
 	req.sdiag_protocol = inet_diag_type2proto(cb->nlh->nlmsg_type);
@@ -1180,8 +1041,10 @@ static int inet_diag_dump_compat(struct sk_buff *skb,
 	req.idiag_states = rc->idiag_states;
 	req.id = rc->id;
 
-	return __inet_diag_dump(skb, cb, &req,
-				cb_data->inet_diag_nla_bc);
+	if (nlmsg_attrlen(cb->nlh, hdrlen))
+		bc = nlmsg_find_attr(cb->nlh, hdrlen, INET_DIAG_REQ_BYTECODE);
+
+	return __inet_diag_dump(skb, cb, &req, bc);
 }
 
 static int inet_diag_get_exact_compat(struct sk_buff *in_skb,
@@ -1209,13 +1072,22 @@ static int inet_diag_rcv_msg_compat(struct sk_buff *skb, struct nlmsghdr *nlh)
 		return -EINVAL;
 
 	if (nlh->nlmsg_flags & NLM_F_DUMP) {
-		struct netlink_dump_control c = {
-			.start = inet_diag_dump_start_compat,
-			.dump = inet_diag_dump_compat,
-			.done = inet_diag_dump_done,
-		};
+		if (nlmsg_attrlen(nlh, hdrlen)) {
+			struct nlattr *attr;
+			int err;
 
-		return netlink_dump_start(net->diag_nlsk, skb, nlh, &c);
+			attr = nlmsg_find_attr(nlh, hdrlen,
+					       INET_DIAG_REQ_BYTECODE);
+			err = inet_diag_bc_audit(attr, skb);
+			if (err)
+				return err;
+		}
+		{
+			struct netlink_dump_control c = {
+				.dump = inet_diag_dump_compat,
+			};
+			return netlink_dump_start(net->diag_nlsk, skb, nlh, &c);
+		}
 	}
 
 	return inet_diag_get_exact_compat(skb, nlh);
@@ -1231,13 +1103,22 @@ static int inet_diag_handler_cmd(struct sk_buff *skb, struct nlmsghdr *h)
 
 	if (h->nlmsg_type == SOCK_DIAG_BY_FAMILY &&
 	    h->nlmsg_flags & NLM_F_DUMP) {
-		struct netlink_dump_control c = {
-			.start = inet_diag_dump_start,
-			.dump = inet_diag_dump,
-			.done = inet_diag_dump_done,
-		};
+		if (nlmsg_attrlen(h, hdrlen)) {
+			struct nlattr *attr;
+			int err;
 
-		return netlink_dump_start(net->diag_nlsk, skb, h, &c);
+			attr = nlmsg_find_attr(h, hdrlen,
+					       INET_DIAG_REQ_BYTECODE);
+			err = inet_diag_bc_audit(attr, skb);
+			if (err)
+				return err;
+		}
+		{
+			struct netlink_dump_control c = {
+				.dump = inet_diag_dump,
+			};
+			return netlink_dump_start(net->diag_nlsk, skb, h, &c);
+		}
 	}
 
 	return inet_diag_cmd_exact(h->nlmsg_type, skb, h, nlmsg_data(h));

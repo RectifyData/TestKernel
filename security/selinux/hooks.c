@@ -862,7 +862,6 @@ static int selinux_set_mnt_opts(struct super_block *sb,
 
 	if (!strcmp(sb->s_type->name, "debugfs") ||
 	    !strcmp(sb->s_type->name, "tracefs") ||
-	    !strcmp(sb->s_type->name, "binder") ||
 	    !strcmp(sb->s_type->name, "sysfs") ||
 // [ SEC_SELINUX_PORTING_COMMON
 		!strcmp(sb->s_type->name, "configfs") ||
@@ -1387,8 +1386,6 @@ static inline u16 socket_type_to_security_class(int family, int type, int protoc
 		}
 	case PF_PACKET:
 		return SECCLASS_PACKET_SOCKET;
-	case PF_XDP:
-		return SECCLASS_XDP_SOCKET;
 	case PF_KEY:
 		return SECCLASS_KEY_SOCKET;
 	case PF_APPLETALK:

@@ -39,45 +39,60 @@ static void fuse_advise_use_readdirplus(struct inode *dir)
 	set_bit(FUSE_I_ADVISE_RDPLUS, &fi->state);
 }
 
+union fuse_dentry {
+	u64 time;
+	struct rcu_head rcu;
+};
+
 static inline void fuse_dentry_settime(struct dentry *entry, u64 time)
 {
-	get_fuse_dentry(entry)->time = time;
+	((union fuse_dentry *) entry->d_fsdata)->time = time;
 }
 
 static inline u64 fuse_dentry_time(struct dentry *entry)
 {
-	return get_fuse_dentry(entry)->time;
+	return ((union fuse_dentry *) entry->d_fsdata)->time;
 }
 
-void fuse_init_dentry_root(struct dentry *root, struct file *backing_dir)
-{
-#ifdef CONFIG_FUSE_BPF
-	struct fuse_dentry *fd = get_fuse_dentry(root);
-	struct path path = { };
+/*
+ * FUSE caches dentries and attributes with separate timeout.  The
+ * time in jiffies until the dentry/attributes are valid is stored in
+ * dentry->d_fsdata and fuse_inode->i_time respectively.
+ */
 
-	if (backing_dir && fd) {
-		path = backing_dir->f_path;
-		path_get(&path);
-		fuse_replace_backing_path(fd, &path);
-	}
-#else
-	(void)root;
-	(void)backing_dir;
-#endif
+/*
+ * Calculate the time in jiffies until a dentry/attributes are valid
+ */
+static u64 time_to_jiffies(u64 sec, u32 nsec)
+{
+	if (sec || nsec) {
+		struct timespec64 ts = {
+			sec,
+			min_t(u32, nsec, NSEC_PER_SEC - 1)
+		};
+
+		return get_jiffies_64() + timespec64_to_jiffies(&ts);
+	} else
+		return 0;
 }
 
 /*
  * Set dentry and possibly attribute timeouts from the lookup/mk*
  * replies
  */
-void fuse_change_entry_timeout(struct dentry *entry,
-			       struct fuse_entry_out *o)
+static void fuse_change_entry_timeout(struct dentry *entry,
+				      struct fuse_entry_out *o)
 {
 	fuse_dentry_settime(entry,
 		time_to_jiffies(o->entry_valid, o->entry_valid_nsec));
 }
 
-u64 entry_attr_timeout(struct fuse_entry_out *o)
+static u64 attr_timeout(struct fuse_attr_out *o)
+{
+	return time_to_jiffies(o->attr_valid, o->attr_valid_nsec);
+}
+
+static u64 entry_attr_timeout(struct fuse_entry_out *o)
 {
 	return time_to_jiffies(o->attr_valid, o->attr_valid_nsec);
 }
@@ -126,8 +141,7 @@ static void fuse_invalidate_entry(struct dentry *entry)
 
 static void fuse_lookup_init(struct fuse_conn *fc, struct fuse_args *args,
 			     u64 nodeid, const struct qstr *name,
-			     struct fuse_entry_out *outarg,
-			     struct fuse_entry_bpf_out *bpf_outarg)
+			     struct fuse_entry_out *outarg)
 {
 	memset(outarg, 0, sizeof(struct fuse_entry_out));
 	args->in.h.opcode = FUSE_LOOKUP;
@@ -135,97 +149,10 @@ static void fuse_lookup_init(struct fuse_conn *fc, struct fuse_args *args,
 	args->in.numargs = 1;
 	args->in.args[0].size = name->len + 1;
 	args->in.args[0].value = name->name;
-#ifdef CONFIG_FUSE_BPF
-	args->out.argvar = 1;
-	args->out.numargs = 2;
-#else
 	args->out.numargs = 1;
-	(void)bpf_outarg;
-#endif
 	args->out.args[0].size = sizeof(struct fuse_entry_out);
 	args->out.args[0].value = outarg;
-#ifdef CONFIG_FUSE_BPF
-	args->out.args[1].size = sizeof(*bpf_outarg);
-	args->out.args[1].value = bpf_outarg;
-#endif
 }
-
-#ifdef CONFIG_FUSE_BPF
-static void fuse_lookup_put_bpf_files(struct fuse_entry_bpf *entry)
-{
-	if (entry->backing_file && !IS_ERR(entry->backing_file))
-		fput(entry->backing_file);
-	entry->backing_file = NULL;
-
-	if (entry->bpf_file && !IS_ERR(entry->bpf_file))
-		fput(entry->bpf_file);
-	entry->bpf_file = NULL;
-}
-
-static int fuse_lookup_apply_bpf_reply(struct super_block *sb,
-				       struct dentry *entry,
-				       struct fuse_entry_out *outarg,
-				       struct fuse_entry_bpf *bpf_entry,
-				       struct inode **inode)
-{
-	struct fuse_dentry *entry_data;
-	struct inode *backing_inode = NULL;
-	struct inode *parent;
-	struct path backing_path = { };
-	int ret;
-
-	if (!entry)
-		return -ENOENT;
-
-	entry_data = get_fuse_dentry(entry);
-	parent = d_inode(entry->d_parent);
-	if (!entry_data || !parent)
-		return -EIO;
-
-	ret = fuse_handle_backing(bpf_entry, &backing_inode, &backing_path);
-	if (ret)
-		goto out;
-
-	/*
-	 * An extended ordinary LOOKUP reply is useful here only when it
-	 * actually selects a lower object. KEEP with no prior lower path,
-	 * REMOVE, or an incomplete replacement must not manufacture a
-	 * backing inode from an invalid identity.
-	 */
-	if (!backing_inode || !backing_path.dentry || !backing_path.mnt) {
-		ret = -EINVAL;
-		goto out;
-	}
-
-	*inode = fuse_iget_backing(sb, outarg->nodeid, backing_inode,
-				  backing_path.mnt);
-	if (!*inode) {
-		ret = -ENOMEM;
-		goto out;
-	}
-
-	/*
-	 * Resolve KEEP against the real parent and let the hardened helper
-	 * enforce immutable BPF state on an already cached backing inode.
-	 */
-	ret = fuse_handle_bpf_prog(bpf_entry, parent,
-				   &get_fuse_inode(*inode)->bpf);
-	if (ret) {
-		iput(*inode);
-		*inode = NULL;
-		goto out;
-	}
-
-	/* Transfer the owned lower path only after the inode is complete. */
-	fuse_replace_backing_path(entry_data, &backing_path);
-	ret = 0;
-out:
-	if (backing_inode)
-		iput(backing_inode);
-	fuse_put_backing_path(&backing_path);
-	return ret;
-}
-#endif
 
 u64 fuse_get_attr_version(struct fuse_conn *fc)
 {
@@ -260,24 +187,11 @@ static int fuse_dentry_revalidate(struct dentry *entry, unsigned int flags)
 	int ret;
 
 	inode = d_inode_rcu(entry);
-	if (inode && fuse_is_bad(inode))
+	if (inode && is_bad_inode(inode))
 		goto invalid;
-
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_has_backing_path(entry) ||
-	    fuse_inode_has_backing(inode)) {
-		if (flags & LOOKUP_RCU)
-			return -ECHILD;
-		ret = fuse_revalidate_backing(entry, flags);
-		if (ret <= 0)
-			goto out;
-	}
-#endif
-
-	if (time_before64(fuse_dentry_time(entry), get_jiffies_64()) ||
-	    (flags & LOOKUP_REVAL)) {
+	else if (time_before64(fuse_dentry_time(entry), get_jiffies_64()) ||
+		 (flags & LOOKUP_REVAL)) {
 		struct fuse_entry_out outarg;
-		struct fuse_entry_bpf bpf_arg = { };
 		FUSE_ARGS(args);
 		struct fuse_forget_link *forget;
 		u64 attr_version;
@@ -291,46 +205,19 @@ static int fuse_dentry_revalidate(struct dentry *entry, unsigned int flags)
 			goto out;
 
 		fc = get_fuse_conn(inode);
-		parent = dget_parent(entry);
-#ifdef CONFIG_FUSE_BPF
-		if (fuse_inode_has_backing(inode)) {
-			ret = fuse_inode_has_backing(d_inode(parent)) &&
-				fuse_has_backing_path(entry) ? 1 : 0;
-			dput(parent);
-			goto out;
-		}
-#endif
 
 		forget = fuse_alloc_forget();
 		ret = -ENOMEM;
-		if (!forget) {
-			dput(parent);
+		if (!forget)
 			goto out;
-		}
 
 		attr_version = fuse_get_attr_version(fc);
 
+		parent = dget_parent(entry);
 		fuse_lookup_init(fc, &args, get_node_id(d_inode(parent)),
-				 &entry->d_name, &outarg, &bpf_arg.out);
+				 &entry->d_name, &outarg);
 		ret = fuse_simple_request(fc, &args);
 		dput(parent);
-#ifdef CONFIG_FUSE_BPF
-		/*
-		 * A currently classic inode cannot be converted in place to a
-		 * backing-aware inode. Balance the daemon lookup and force a
-		 * fresh lookup, which can install the lower identity safely.
-		 */
-		if (ret > 0) {
-			if (outarg.nodeid) {
-				fuse_queue_forget(fc, forget, outarg.nodeid, 1);
-				forget = NULL;
-			}
-			fuse_lookup_put_bpf_files(&bpf_arg);
-			kfree(forget);
-			goto invalid;
-		}
-		fuse_lookup_put_bpf_files(&bpf_arg);
-#endif
 		/* Zero nodeid is same as -ENOENT */
 		if (!ret && !outarg.nodeid)
 			ret = -ENOENT;
@@ -389,10 +276,6 @@ static void fuse_dentry_canonical_path(const struct path *path, struct path *can
 	int err;
 	char *path_name;
 
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(inode))
-		goto default_path;
-#endif
 	req = fuse_get_req(fc, 1);
 	err = PTR_ERR(req);
 	if (IS_ERR(req))
@@ -431,29 +314,35 @@ static int invalid_nodeid(u64 nodeid)
 
 static int fuse_dentry_init(struct dentry *dentry)
 {
-	dentry->d_fsdata = kzalloc(sizeof(struct fuse_dentry), GFP_KERNEL);
-#ifdef CONFIG_FUSE_BPF
-	if (dentry->d_fsdata)
-		fuse_backing_path_init(dentry->d_fsdata);
-#endif
+	dentry->d_fsdata = kzalloc(sizeof(union fuse_dentry), GFP_KERNEL);
 
 	return dentry->d_fsdata ? 0 : -ENOMEM;
 }
 static void fuse_dentry_release(struct dentry *dentry)
 {
-	struct fuse_dentry *fd = get_fuse_dentry(dentry);
+	union fuse_dentry *fd = dentry->d_fsdata;
 
-#ifdef CONFIG_FUSE_BPF
-	struct path path = { };
-
-	fuse_replace_backing_path(fd, &path);
-	fuse_replace_dentry_bpf(fd, NULL);
-#endif
 	kfree_rcu(fd, rcu);
+}
+
+/* @fs.sec -- 63ff82f9216c9b6d003e7d45699d54b833344719 -- */
+static int fuse_dentry_delete(const struct dentry *dentry)
+{
+	struct fuse_inode *fi;
+
+	if (d_really_is_negative(dentry))
+		return 0;
+
+	fi = get_fuse_inode(d_inode(dentry));
+	if (test_bit(FUSE_I_ATTR_FORCE_SYNC, &fi->state))
+		return 1;
+
+	return 0;
 }
 
 const struct dentry_operations fuse_dentry_operations = {
 	.d_revalidate	= fuse_dentry_revalidate,
+	.d_delete	= fuse_dentry_delete,
 	.d_init		= fuse_dentry_init,
 	.d_release	= fuse_dentry_release,
 	.d_canonical_path = fuse_dentry_canonical_path,
@@ -478,24 +367,19 @@ bool fuse_invalid_attr(struct fuse_attr *attr)
 }
 
 int fuse_lookup_name(struct super_block *sb, u64 nodeid, const struct qstr *name,
-		     struct fuse_entry_out *outarg, struct dentry *entry,
-		     struct inode **inode)
+		     struct fuse_entry_out *outarg, struct inode **inode)
 {
 	struct fuse_conn *fc = get_fuse_conn_super(sb);
 	FUSE_ARGS(args);
-	struct fuse_entry_bpf bpf_arg = { };
 	struct fuse_forget_link *forget;
 	u64 attr_version;
 	int err;
-
-#ifndef CONFIG_FUSE_BPF
-	(void)entry;
-#endif
 
 	*inode = NULL;
 	err = -ENAMETOOLONG;
 	if (name->len > FUSE_NAME_MAX)
 		goto out;
+
 
 	forget = fuse_alloc_forget();
 	err = -ENOMEM;
@@ -504,33 +388,15 @@ int fuse_lookup_name(struct super_block *sb, u64 nodeid, const struct qstr *name
 
 	attr_version = fuse_get_attr_version(fc);
 
-	fuse_lookup_init(fc, &args, nodeid, name, outarg, &bpf_arg.out);
+	fuse_lookup_init(fc, &args, nodeid, name, outarg);
 	err = fuse_simple_request(fc, &args);
-
-#ifdef CONFIG_FUSE_BPF
-	if (err == sizeof(bpf_arg.out)) {
-		err = fuse_lookup_apply_bpf_reply(sb, entry, outarg, &bpf_arg,
-						 inode);
-		if (err)
-			goto out_put_forget;
-		goto lookup_done;
-	}
-
-	/*
-	 * out.argvar reports the size of the final argument. Only zero
-	 * (classic reply) and the complete extended object are valid.
-	 */
-	if (err > 0) {
-		err = -EIO;
-		goto out_put_forget;
-	}
-#endif
-
 	/* Zero nodeid is same as -ENOENT, but with valid timeout */
 	if (err || !outarg->nodeid)
 		goto out_put_forget;
 
 	err = -EIO;
+	if (!outarg->nodeid)
+		goto out_put_forget;
 	if (fuse_invalid_attr(&outarg->attr))
 		goto out_put_forget;
 
@@ -540,20 +406,13 @@ int fuse_lookup_name(struct super_block *sb, u64 nodeid, const struct qstr *name
 	err = -ENOMEM;
 	if (!*inode) {
 		fuse_queue_forget(fc, forget, outarg->nodeid, 1);
-		forget = NULL;
 		goto out;
 	}
-
-#ifdef CONFIG_FUSE_BPF
-lookup_done:
-#endif
 	err = 0;
-out_put_forget:
+
+ out_put_forget:
 	kfree(forget);
-out:
-#ifdef CONFIG_FUSE_BPF
-	fuse_lookup_put_bpf_files(&bpf_arg);
-#endif
+ out:
 	return err;
 }
 
@@ -567,38 +426,9 @@ static struct dentry *fuse_lookup(struct inode *dir, struct dentry *entry,
 	bool outarg_valid = true;
 	bool locked;
 
-	if (fuse_is_bad(dir))
-		return ERR_PTR(-EIO);
-
-#ifdef CONFIG_FUSE_BPF
-	{
-		struct fuse_err_ret result;
-
-		result = fuse_bpf_backing(dir, struct fuse_lookup_io,
-				 fuse_lookup_initialize,
-				 fuse_lookup_backing,
-				 fuse_lookup_finalize,
-				 dir, entry, flags);
-		if (result.ret) {
-			/*
-			 * Positive lookups are completed by the finalizer through
-			 * d_splice_alias(). Complete handled negative lookups too;
-			 * d_add() also leaves DCACHE_PAR_LOOKUP before atomic_open
-			 * reuses the dentry for creation.
-			 */
-			if (!result.result && d_really_is_negative(entry))
-				d_add(entry, NULL);
-			return result.result;
-		}
-	}
-	/* A backing-only inode has no valid daemon fallback. */
-	if (fuse_inode_has_backing(dir) && !get_node_id(dir))
-		return ERR_PTR(-EOPNOTSUPP);
-#endif
-
 	locked = fuse_lock_inode(dir);
 	err = fuse_lookup_name(dir->i_sb, get_node_id(dir), &entry->d_name,
-			       &outarg, entry, &inode);
+			       &outarg, &inode);
 	fuse_unlock_inode(dir, locked);
 	if (err == -ENOENT) {
 		outarg_valid = false;
@@ -654,10 +484,6 @@ static int fuse_create_open(struct inode *dir, struct dentry *entry,
 	/* Userspace expects S_IFREG in create mode */
 	BUG_ON((mode & S_IFMT) != S_IFREG);
 
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(dir))
-		return -EOPNOTSUPP;
-#endif
 	forget = fuse_alloc_forget();
 	err = -ENOMEM;
 	if (!forget)
@@ -735,11 +561,6 @@ out_err:
 }
 
 static int fuse_mknod(struct inode *, struct dentry *, umode_t, dev_t);
-#ifdef CONFIG_FUSE_BPF
-static int fuse_bpf_create_open(struct inode *dir, struct dentry *entry,
-				struct file *file, unsigned int flags,
-				umode_t mode, int *opened);
-#endif
 static int fuse_atomic_open(struct inode *dir, struct dentry *entry,
 			    struct file *file, unsigned flags,
 			    umode_t mode, int *opened)
@@ -747,9 +568,6 @@ static int fuse_atomic_open(struct inode *dir, struct dentry *entry,
 	int err;
 	struct fuse_conn *fc = get_fuse_conn(dir);
 	struct dentry *res = NULL;
-
-	if (fuse_is_bad(dir))
-		return -EIO;
 
 	if (d_in_lookup(entry)) {
 		res = fuse_lookup(dir, entry, 0);
@@ -764,13 +582,6 @@ static int fuse_atomic_open(struct inode *dir, struct dentry *entry,
 		goto no_open;
 
 	/* Only creates */
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(dir)) {
-		err = fuse_bpf_create_open(dir, entry, file, flags,
-					   mode, opened);
-		goto out_dput;
-	}
-#endif
 	*opened |= FILE_CREATED;
 
 	if (fc->no_create)
@@ -805,13 +616,6 @@ static int create_new_entry(struct fuse_conn *fc, struct fuse_args *args,
 	int err;
 	struct fuse_forget_link *forget;
 
-	if (fuse_is_bad(dir))
-		return -EIO;
-
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(dir))
-		return -EOPNOTSUPP;
-#endif
 	forget = fuse_alloc_forget();
 	if (!forget)
 		return -ENOMEM;
@@ -853,25 +657,12 @@ static int create_new_entry(struct fuse_conn *fc, struct fuse_args *args,
 	return err;
 }
 
-#ifdef CONFIG_FUSE_BPF
-static int fuse_bpf_mknod(struct inode *dir, struct dentry *entry,
-			  umode_t mode, dev_t rdev, bool excl);
-static int fuse_bpf_mkdir(struct inode *dir, struct dentry *entry,
-			  umode_t mode);
-#endif
-
 static int fuse_mknod(struct inode *dir, struct dentry *entry, umode_t mode,
 		      dev_t rdev)
 {
 	struct fuse_mknod_in inarg;
 	struct fuse_conn *fc = get_fuse_conn(dir);
 	FUSE_ARGS(args);
-
-#ifdef CONFIG_FUSE_BPF
-	/* fuse_bpf_mknod() applies the umask itself, ACL-aware */
-	if (fuse_inode_has_backing(dir))
-		return fuse_bpf_mknod(dir, entry, mode, rdev, true);
-#endif
 
 	if (!fc->dont_mask)
 		mode &= ~current_umask();
@@ -892,10 +683,6 @@ static int fuse_mknod(struct inode *dir, struct dentry *entry, umode_t mode,
 static int fuse_create(struct inode *dir, struct dentry *entry, umode_t mode,
 		       bool excl)
 {
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(dir))
-		return fuse_bpf_mknod(dir, entry, mode, 0, excl);
-#endif
 	return fuse_mknod(dir, entry, mode, 0);
 }
 
@@ -904,12 +691,6 @@ static int fuse_mkdir(struct inode *dir, struct dentry *entry, umode_t mode)
 	struct fuse_mkdir_in inarg;
 	struct fuse_conn *fc = get_fuse_conn(dir);
 	FUSE_ARGS(args);
-
-#ifdef CONFIG_FUSE_BPF
-	/* fuse_bpf_mkdir() applies the umask itself, ACL-aware */
-	if (fuse_inode_has_backing(dir))
-		return fuse_bpf_mkdir(dir, entry, mode);
-#endif
 
 	if (!fc->dont_mask)
 		mode &= ~current_umask();
@@ -926,760 +707,12 @@ static int fuse_mkdir(struct inode *dir, struct dentry *entry, umode_t mode)
 	return create_new_entry(fc, &args, dir, entry, S_IFDIR);
 }
 
-#ifdef CONFIG_FUSE_BPF
-/*
- * Route operations which are intentionally lower-only in this checkpoint.
- * A userspace prefilter may approve the request, but a lower action is
- * mandatory and postfiltering is rejected before any irreversible mutation.
- */
-static int fuse_bpf_prepare_lower_only(struct inode *inode,
-				       struct fuse_bpf_args *args,
-				       struct fuse_bpf_args *backup)
-{
-	struct fuse_inode *fi = get_fuse_inode(inode);
-	struct fuse_conn *fc = get_fuse_conn(inode);
-	struct bpf_prog *prog;
-	bool locked;
-	ssize_t res;
-	int actions;
-	int ret;
-
-	prog = fuse_bpf_get_prog(fc, fi);
-	ret = fuse_bpf_prepare_prefilter(args, backup);
-	if (ret)
-		goto out_prog;
-
-	actions = prog ? fuse_bpf_run_filter(prog, args) :
-			 FUSE_BPF_BACKING;
-	if (actions < 0) {
-		ret = actions;
-		goto out_prog;
-	}
-	if (!(actions & FUSE_BPF_BACKING) ||
-	    (actions & FUSE_BPF_POST_FILTER)) {
-		ret = -EOPNOTSUPP;
-		goto out_prog;
-	}
-	if (actions & FUSE_BPF_USER_FILTER) {
-		if (!args->nodeid) {
-			ret = -EOPNOTSUPP;
-			goto out_prog;
-		}
-		locked = fuse_lock_inode(inode);
-		res = fuse_bpf_simple_request(fc, args);
-		fuse_unlock_inode(inode, locked);
-		if (res < 0) {
-			ret = res;
-			goto out_prog;
-		}
-	}
-	ret = fuse_bpf_prepare_backing(args, backup);
-
-out_prog:
-	if (prog)
-		bpf_prog_put(prog);
-	return ret;
-}
-
-static int fuse_bpf_create_paths(struct inode *dir,
-				  struct dentry *entry,
-				  struct path *parent_path,
-				  struct path *child_path)
-{
-	struct fuse_inode *fi = get_fuse_inode(dir);
-	struct inode *backing_dir;
-
-	*parent_path = (struct path) { };
-	*child_path = (struct path) { };
-	if (entry->d_parent == entry || d_inode(entry->d_parent) != dir ||
-	    d_really_is_positive(entry))
-		return -ESTALE;
-	if (!get_fuse_backing_path(entry->d_parent, parent_path))
-		return -EBADF;
-	if (!get_fuse_backing_path(entry, child_path)) {
-		fuse_put_backing_path(parent_path);
-		return -EBADF;
-	}
-
-	backing_dir = d_inode(parent_path->dentry);
-	if (!backing_dir || !S_ISDIR(backing_dir->i_mode) ||
-	    backing_dir != fi->backing_inode ||
-	    parent_path->mnt != fi->backing_mnt ||
-	    child_path->mnt != parent_path->mnt ||
-	    child_path->dentry->d_parent != parent_path->dentry ||
-	    child_path->dentry->d_name.len != entry->d_name.len ||
-	    memcmp(child_path->dentry->d_name.name,
-		   entry->d_name.name, entry->d_name.len)) {
-		fuse_put_backing_path(child_path);
-		fuse_put_backing_path(parent_path);
-		return -ESTALE;
-	}
-	return 0;
-}
-
-/* The backing parent must stay locked through lookup and mutation. */
-static int fuse_bpf_relookup(struct dentry *entry,
-			     const struct path *parent_path,
-			     struct path *child_path)
-{
-	struct path path;
-	struct dentry *child;
-
-	child = lookup_one_len2(entry->d_name.name, parent_path->mnt,
-				parent_path->dentry, entry->d_name.len);
-	if (IS_ERR(child))
-		return PTR_ERR(child);
-
-	fuse_put_backing_path(child_path);
-	child_path->dentry = child;
-	child_path->mnt = mntget(parent_path->mnt);
-	path = *child_path;
-	path_get(&path);
-	fuse_replace_backing_path(get_fuse_dentry(entry), &path);
-	return 0;
-}
-
-static void fuse_bpf_hash_created(const struct path *child_path)
-{
-	/*
-	 * Casefolded directories do not cache negative dentries. Once
-	 * instantiated, hash the child before unlocking its parent.
-	 */
-	if (d_really_is_positive(child_path->dentry) &&
-	    d_unhashed(child_path->dentry))
-		d_rehash(child_path->dentry);
-}
-
-static void fuse_bpf_copy_parent_attr(struct inode *dir,
-				      struct inode *backing_dir)
-{
-	struct fuse_conn *fc = get_fuse_conn(dir);
-	struct fuse_inode *fi = get_fuse_inode(dir);
-
-	spin_lock(&fc->lock);
-	dir->i_atime = backing_dir->i_atime;
-	dir->i_mtime = backing_dir->i_mtime;
-	dir->i_ctime = backing_dir->i_ctime;
-	i_size_write(dir, i_size_read(backing_dir));
-	set_nlink(dir, backing_dir->i_nlink);
-	fi->attr_version = ++fc->attr_version;
-	spin_unlock(&fc->lock);
-}
-
-static int fuse_bpf_rollback_create(const struct path *parent_path,
-				    const struct path *child_path,
-				    bool directory)
-{
-	struct inode *backing_dir = d_inode(parent_path->dentry);
-	int ret;
-
-	if (!backing_dir || !child_path->dentry ||
-	    child_path->dentry->d_parent != parent_path->dentry ||
-	    child_path->mnt != parent_path->mnt)
-		return -ESTALE;
-
-	if (directory)
-		ret = vfs_rmdir2(parent_path->mnt, backing_dir,
-				 child_path->dentry);
-	else
-		ret = vfs_unlink2(parent_path->mnt, backing_dir,
-				  child_path->dentry, NULL);
-	return ret;
-}
-
-static int fuse_bpf_transfer_create_prog(struct inode *dir,
-					 struct dentry *entry,
-					 struct inode *inode)
-{
-	struct fuse_dentry *entry_data = get_fuse_dentry(entry);
-	struct fuse_conn *fc = get_fuse_conn(dir);
-	struct fuse_inode *fi = get_fuse_inode(inode);
-	struct bpf_prog *new_prog;
-	struct bpf_prog *old_prog;
-
-	if (!entry_data)
-		return -EIO;
-
-	new_prog = fuse_take_dentry_bpf(entry_data);
-	spin_lock(&fc->lock);
-	old_prog = fi->bpf;
-	fi->bpf = new_prog;
-	spin_unlock(&fc->lock);
-	if (old_prog)
-		bpf_prog_put(old_prog);
-	return 0;
-}
-
-static int fuse_bpf_finish_create(struct inode *dir, struct dentry *entry,
-				  const struct path *parent_path,
-				  const struct path *child_path,
-				  umode_t type)
-{
-	struct inode *backing_dir = d_inode(parent_path->dentry);
-	struct inode *backing_inode = d_inode(child_path->dentry);
-	struct inode *inode;
-	int ret;
-
-	if (!backing_dir || !backing_inode ||
-	    (backing_inode->i_mode & S_IFMT) != type ||
-	    unlikely(d_unhashed(child_path->dentry)))
-		return -EIO;
-
-	inode = fuse_iget_backing(dir->i_sb, 0, backing_inode,
-				  child_path->mnt);
-	if (!inode)
-		return -ENOMEM;
-	ret = fuse_bpf_transfer_create_prog(dir, entry, inode);
-	if (ret) {
-		iput(inode);
-		return ret;
-	}
-	ret = d_instantiate_no_diralias(entry, inode);
-	if (ret)
-		return ret;
-
-	fuse_bpf_copy_parent_attr(dir, backing_dir);
-	fuse_invalidate_entry_cache(entry);
-	return 0;
-}
-
-static char *fuse_bpf_create_name(struct dentry *entry, size_t *name_len)
-{
-	char *name;
-
-	if (!entry->d_name.len || entry->d_name.len > FUSE_NAME_MAX)
-		return ERR_PTR(-ENAMETOOLONG);
-	*name_len = entry->d_name.len + 1;
-	name = kmalloc(*name_len, GFP_KERNEL);
-	if (!name)
-		return ERR_PTR(-ENOMEM);
-	memcpy(name, entry->d_name.name, entry->d_name.len);
-	name[entry->d_name.len] = '\0';
-	return name;
-}
-
-static int fuse_bpf_mknod(struct inode *dir, struct dentry *entry,
-			  umode_t mode, dev_t rdev, bool excl)
-{
-	struct fuse_mknod_in inarg = { };
-	struct fuse_mknod_in original;
-	struct fuse_bpf_args args = { };
-	struct fuse_bpf_args backup = { };
-	struct path parent_path = { };
-	struct path child_path = { };
-	struct inode *backing_dir;
-	char *name;
-	size_t name_len;
-	bool created = false;
-	int rollback;
-	int ret;
-
-	switch (mode & S_IFMT) {
-	case S_IFREG:
-	case S_IFCHR:
-	case S_IFBLK:
-	case S_IFIFO:
-	case S_IFSOCK:
-		break;
-	default:
-		return -EINVAL;
-	}
-
-	name = fuse_bpf_create_name(entry, &name_len);
-	if (IS_ERR(name))
-		return PTR_ERR(name);
-	inarg.mode = mode;
-	inarg.rdev = new_encode_dev(rdev);
-	inarg.umask = current_umask();
-	original = inarg;
-	args.nodeid = get_node_id(dir);
-	args.opcode = FUSE_MKNOD;
-	args.in_numargs = 2;
-	args.in_args[0].size = sizeof(inarg);
-	args.in_args[0].value = &inarg;
-	args.in_args[1].size = name_len;
-	args.in_args[1].value = name;
-
-	ret = fuse_bpf_prepare_lower_only(dir, &args, &backup);
-	if (ret)
-		goto out_name;
-	if (args.opcode != FUSE_MKNOD ||
-	    args.nodeid != get_node_id(dir) || args.flags ||
-	    args.in_numargs != 2 || args.out_numargs || args.error_in ||
-	    args.in_args[0].value != &inarg ||
-	    args.in_args[1].value != name ||
-	    args.in_args[0].size != sizeof(inarg) ||
-	    args.in_args[1].size != name_len ||
-	    args.in_args[0].end_offset != (char *)&inarg + sizeof(inarg) ||
-	    args.in_args[1].end_offset != name + name_len ||
-	    memcmp(&inarg, &original, sizeof(inarg)) ||
-	    name[name_len - 1] ||
-	    memcmp(name, entry->d_name.name, name_len - 1)) {
-		ret = -EOPNOTSUPP;
-		goto out_name;
-	}
-
-	ret = fuse_bpf_create_paths(dir, entry, &parent_path,
-				    &child_path);
-	if (ret)
-		goto out_name;
-	backing_dir = d_inode(parent_path.dentry);
-	ret = mnt_want_write(parent_path.mnt);
-	if (ret)
-		goto out_paths;
-
-	inode_lock_nested(backing_dir, I_MUTEX_PARENT);
-	ret = fuse_bpf_relookup(entry, &parent_path, &child_path);
-	if (ret)
-		goto out_write;
-	/*
-	 * As upstream fuse-bpf: apply the umask only when the backing filesystem
-	 * has no POSIX ACLs. Otherwise the parent's default ACL decides, and an
-	 * umask applied here would empty the inherited ACL mask.
-	 */
-	if (!IS_POSIXACL(backing_dir))
-		mode &= ~current_umask();
-	if (S_ISREG(mode))
-		ret = vfs_create2(parent_path.mnt, backing_dir,
-				  child_path.dentry, mode, excl);
-	else
-		ret = vfs_mknod2(parent_path.mnt, backing_dir,
-				 child_path.dentry, mode, rdev);
-	if (!ret)
-		fuse_bpf_hash_created(&child_path);
-	if (ret)
-		goto out_write;
-	created = true;
-
-	ret = fuse_bpf_finish_create(dir, entry, &parent_path,
-				     &child_path, mode & S_IFMT);
-out_write:
-	if (ret && created) {
-		rollback = fuse_bpf_rollback_create(&parent_path,
-					    &child_path, false);
-		if (rollback)
-			fuse_invalidate_entry_cache(entry);
-		fuse_bpf_copy_parent_attr(dir, backing_dir);
-	}
-	inode_unlock(backing_dir);
-	mnt_drop_write(parent_path.mnt);
-out_paths:
-	fuse_put_backing_path(&child_path);
-	fuse_put_backing_path(&parent_path);
-out_name:
-	kfree(name);
-	return ret;
-}
-
-static int fuse_bpf_mkdir(struct inode *dir, struct dentry *entry,
-			  umode_t mode)
-{
-	struct fuse_mkdir_in inarg = { };
-	struct fuse_mkdir_in original;
-	struct fuse_bpf_args args = { };
-	struct fuse_bpf_args backup = { };
-	struct path parent_path = { };
-	struct path child_path = { };
-	struct inode *backing_dir;
-	char *name;
-	size_t name_len;
-	bool created = false;
-	int rollback;
-	int ret;
-
-	name = fuse_bpf_create_name(entry, &name_len);
-	if (IS_ERR(name))
-		return PTR_ERR(name);
-	inarg.mode = mode;
-	inarg.umask = current_umask();
-	original = inarg;
-	args.nodeid = get_node_id(dir);
-	args.opcode = FUSE_MKDIR;
-	args.in_numargs = 2;
-	args.in_args[0].size = sizeof(inarg);
-	args.in_args[0].value = &inarg;
-	args.in_args[1].size = name_len;
-	args.in_args[1].value = name;
-
-	ret = fuse_bpf_prepare_lower_only(dir, &args, &backup);
-	if (ret)
-		goto out_name;
-	if (args.opcode != FUSE_MKDIR ||
-	    args.nodeid != get_node_id(dir) || args.flags ||
-	    args.in_numargs != 2 || args.out_numargs || args.error_in ||
-	    args.in_args[0].value != &inarg ||
-	    args.in_args[1].value != name ||
-	    args.in_args[0].size != sizeof(inarg) ||
-	    args.in_args[1].size != name_len ||
-	    args.in_args[0].end_offset != (char *)&inarg + sizeof(inarg) ||
-	    args.in_args[1].end_offset != name + name_len ||
-	    memcmp(&inarg, &original, sizeof(inarg)) ||
-	    name[name_len - 1] ||
-	    memcmp(name, entry->d_name.name, name_len - 1)) {
-		ret = -EOPNOTSUPP;
-		goto out_name;
-	}
-
-	ret = fuse_bpf_create_paths(dir, entry, &parent_path,
-				    &child_path);
-	if (ret)
-		goto out_name;
-	backing_dir = d_inode(parent_path.dentry);
-	ret = mnt_want_write(parent_path.mnt);
-	if (ret)
-		goto out_paths;
-
-	inode_lock_nested(backing_dir, I_MUTEX_PARENT);
-	ret = fuse_bpf_relookup(entry, &parent_path, &child_path);
-	if (ret)
-		goto out_write;
-	/* As in fuse_bpf_mknod(): umask only without POSIX ACLs */
-	if (!IS_POSIXACL(backing_dir))
-		mode &= ~current_umask();
-	ret = vfs_mkdir2(parent_path.mnt, backing_dir,
-			 child_path.dentry, mode);
-	if (!ret)
-		fuse_bpf_hash_created(&child_path);
-	if (ret)
-		goto out_write;
-	created = true;
-
-	ret = fuse_bpf_finish_create(dir, entry, &parent_path,
-				     &child_path, S_IFDIR);
-out_write:
-	if (ret && created) {
-		rollback = fuse_bpf_rollback_create(&parent_path,
-					    &child_path, true);
-		if (rollback)
-			fuse_invalidate_entry_cache(entry);
-		fuse_bpf_copy_parent_attr(dir, backing_dir);
-	}
-	inode_unlock(backing_dir);
-	mnt_drop_write(parent_path.mnt);
-out_paths:
-	fuse_put_backing_path(&child_path);
-	fuse_put_backing_path(&parent_path);
-out_name:
-	kfree(name);
-	return ret;
-}
-
-static int fuse_bpf_open_created(struct inode *inode, struct file *file)
-{
-	struct fuse_open_in in = { };
-	struct fuse_open_out out = { };
-	struct fuse_bpf_args args = { };
-	int ret;
-
-	ret = generic_file_open(inode, file);
-	if (ret)
-		return ret;
-
-	in.flags = file->f_flags &
-		~(O_CREAT | O_EXCL | O_NOCTTY | O_TRUNC);
-	args.nodeid = get_node_id(inode);
-	args.opcode = FUSE_OPEN;
-	args.in_numargs = 1;
-	args.out_numargs = 1;
-	args.in_args[0].size = sizeof(in);
-	args.in_args[0].value = &in;
-	args.out_args[0].size = sizeof(out);
-	args.out_args[0].value = &out;
-	return fuse_open_backing(&args, inode, file, false);
-}
-
-static int fuse_bpf_create_open(struct inode *dir, struct dentry *entry,
-				struct file *file, unsigned int flags,
-				umode_t mode, int *opened)
-{
-	struct fuse_conn *fc = get_fuse_conn(dir);
-	struct fuse_create_in inarg = { };
-	struct fuse_create_in original;
-	struct fuse_entry_out outentry = { };
-	struct fuse_open_out outopen = { };
-	struct fuse_bpf_args args = { };
-	struct fuse_bpf_args backup = { };
-	struct path parent_path = { };
-	struct path child_path = { };
-	struct inode *backing_dir;
-	struct inode *backing_inode;
-	struct fuse_file *ff;
-	char *name;
-	size_t name_len;
-	bool created = false;
-	int rollback;
-	int ret;
-
-	if ((mode & S_IFMT) != S_IFREG)
-		return -EINVAL;
-
-	name = fuse_bpf_create_name(entry, &name_len);
-	if (IS_ERR(name))
-		return PTR_ERR(name);
-	inarg.flags = file->f_flags & ~(O_CREAT | O_EXCL | O_NOCTTY);
-	if (!fc->atomic_o_trunc)
-		inarg.flags &= ~O_TRUNC;
-	inarg.mode = mode;
-	inarg.umask = current_umask();
-	original = inarg;
-
-	args.nodeid = get_node_id(dir);
-	args.opcode = FUSE_CREATE;
-	args.in_numargs = 2;
-	args.out_numargs = 2;
-	args.in_args[0].size = sizeof(inarg);
-	args.in_args[0].value = &inarg;
-	args.in_args[1].size = name_len;
-	args.in_args[1].value = name;
-	args.out_args[0].size = sizeof(outentry);
-	args.out_args[0].value = &outentry;
-	args.out_args[1].size = sizeof(outopen);
-	args.out_args[1].value = &outopen;
-
-	ret = fuse_bpf_prepare_lower_only(dir, &args, &backup);
-	if (ret)
-		goto out_name;
-	if (args.opcode != FUSE_CREATE ||
-	    args.nodeid != get_node_id(dir) || args.flags ||
-	    args.in_numargs != 2 || args.out_numargs != 2 ||
-	    args.error_in || args.in_args[0].value != &inarg ||
-	    args.in_args[1].value != name ||
-	    args.out_args[0].value != &outentry ||
-	    args.out_args[1].value != &outopen ||
-	    args.in_args[0].size != sizeof(inarg) ||
-	    args.in_args[1].size != name_len ||
-	    args.out_args[0].size != sizeof(outentry) ||
-	    args.out_args[1].size != sizeof(outopen) ||
-	    args.in_args[0].end_offset !=
-			(char *)&inarg + sizeof(inarg) ||
-	    args.in_args[1].end_offset != name + name_len ||
-	    args.out_args[0].end_offset !=
-			(char *)&outentry + sizeof(outentry) ||
-	    args.out_args[1].end_offset !=
-			(char *)&outopen + sizeof(outopen) ||
-	    memcmp(&inarg, &original, sizeof(inarg)) ||
-	    name[name_len - 1] ||
-	    memcmp(name, entry->d_name.name, name_len - 1)) {
-		ret = -EOPNOTSUPP;
-		goto out_name;
-	}
-
-	ret = fuse_bpf_create_paths(dir, entry, &parent_path,
-				    &child_path);
-	if (ret)
-		goto out_name;
-	backing_dir = d_inode(parent_path.dentry);
-	ret = mnt_want_write(parent_path.mnt);
-	if (ret)
-		goto out_paths;
-
-	inode_lock_nested(backing_dir, I_MUTEX_PARENT);
-	ret = fuse_bpf_relookup(entry, &parent_path, &child_path);
-	if (ret)
-		goto out_write;
-	backing_inode = d_inode(child_path.dentry);
-	if (backing_inode) {
-		if (flags & O_EXCL)
-			ret = -EEXIST;
-		else if (!S_ISREG(backing_inode->i_mode))
-			ret = S_ISDIR(backing_inode->i_mode) ?
-				-EISDIR : -EOPNOTSUPP;
-		else
-			ret = 0;
-	} else {
-		/* As in fuse_bpf_mknod(): umask only without POSIX ACLs */
-		if (!IS_POSIXACL(backing_dir))
-			mode &= ~current_umask();
-		ret = vfs_create2(parent_path.mnt, backing_dir,
-				  child_path.dentry, mode,
-				  !!(flags & O_EXCL));
-		if (!ret)
-			created = true;
-	}
-	if (!ret)
-		fuse_bpf_hash_created(&child_path);
-	if (ret)
-		goto out_write;
-
-	ret = fuse_bpf_finish_create(dir, entry, &parent_path,
-				     &child_path, S_IFREG);
-	if (ret)
-		goto out_write;
-
-	inode_unlock(backing_dir);
-	mnt_drop_write(parent_path.mnt);
-	fuse_put_backing_path(&child_path);
-	fuse_put_backing_path(&parent_path);
-	kfree(name);
-
-	if (created)
-		*opened |= FILE_CREATED;
-	ret = finish_open(file, entry, fuse_bpf_open_created, opened);
-	if (ret)
-		return ret;
-
-	ff = file->private_data;
-	ff->fh = outopen.fh;
-	ff->nodeid = get_node_id(d_inode(entry));
-	ff->open_flags = outopen.open_flags;
-	fuse_finish_open(d_inode(entry), file);
-	return 0;
-
-out_write:
-	if (ret && created) {
-		rollback = fuse_bpf_rollback_create(&parent_path,
-					    &child_path, false);
-		if (rollback)
-			fuse_invalidate_entry_cache(entry);
-		fuse_bpf_copy_parent_attr(dir, backing_dir);
-	}
-	inode_unlock(backing_dir);
-	mnt_drop_write(parent_path.mnt);
-out_paths:
-	fuse_put_backing_path(&child_path);
-	fuse_put_backing_path(&parent_path);
-out_name:
-	kfree(name);
-	return ret;
-}
-
-static int fuse_bpf_symlink(struct inode *dir, struct dentry *entry,
-			    const char *link, size_t link_len)
-{
-	struct fuse_bpf_args args = { };
-	struct fuse_bpf_args backup = { };
-	struct path parent_path = { };
-	struct path child_path = { };
-	struct inode *backing_dir;
-	struct inode *backing_inode;
-	struct inode *inode;
-	char *name_copy;
-	char *link_copy;
-	size_t name_len;
-	bool created = false;
-	int rollback;
-	int ret;
-
-	if (!link_len || entry->d_name.len > FUSE_NAME_MAX ||
-	    link_len > PATH_MAX)
-		return -ENAMETOOLONG;
-	name_len = entry->d_name.len + 1;
-	name_copy = kmalloc(name_len, GFP_KERNEL);
-	if (!name_copy)
-		return -ENOMEM;
-	memcpy(name_copy, entry->d_name.name, entry->d_name.len);
-	name_copy[entry->d_name.len] = '\0';
-	link_copy = kmemdup(link, link_len, GFP_KERNEL);
-	if (!link_copy) {
-		ret = -ENOMEM;
-		goto out_name;
-	}
-
-	args.nodeid = get_node_id(dir);
-	args.opcode = FUSE_SYMLINK;
-	args.in_numargs = 2;
-	args.in_args[0].size = name_len;
-	args.in_args[0].value = name_copy;
-	args.in_args[1].size = link_len;
-	args.in_args[1].value = link_copy;
-
-	ret = fuse_bpf_prepare_lower_only(dir, &args, &backup);
-	if (ret)
-		goto out_link;
-	if (args.opcode != FUSE_SYMLINK ||
-	    args.nodeid != get_node_id(dir) || args.flags ||
-	    args.in_numargs != 2 || args.out_numargs ||
-	    args.in_args[0].value != name_copy ||
-	    args.in_args[1].value != link_copy ||
-	    args.in_args[0].size != name_len ||
-	    args.in_args[1].size != link_len || args.error_in ||
-	    args.in_args[0].end_offset != name_copy + name_len ||
-	    args.in_args[1].end_offset != link_copy + link_len ||
-	    name_copy[name_len - 1] || link_copy[link_len - 1] ||
-	    memcmp(name_copy, entry->d_name.name, name_len - 1) ||
-	    memcmp(link_copy, link, link_len)) {
-		ret = -EOPNOTSUPP;
-		goto out_link;
-	}
-
-	ret = fuse_bpf_create_paths(dir, entry, &parent_path,
-				    &child_path);
-	if (ret)
-		goto out_link;
-	backing_dir = d_inode(parent_path.dentry);
-
-	ret = mnt_want_write(parent_path.mnt);
-	if (ret)
-		goto out_paths;
-	inode_lock_nested(backing_dir, I_MUTEX_PARENT);
-	ret = fuse_bpf_relookup(entry, &parent_path, &child_path);
-	if (ret)
-		goto out_write;
-	ret = vfs_symlink2(parent_path.mnt, backing_dir,
-			   child_path.dentry, link_copy);
-	if (!ret)
-		fuse_bpf_hash_created(&child_path);
-	if (ret)
-		goto out_write;
-	created = true;
-
-	backing_inode = d_inode(child_path.dentry);
-	if (!backing_inode || !S_ISLNK(backing_inode->i_mode) ||
-	    unlikely(d_unhashed(child_path.dentry))) {
-		ret = -EIO;
-		goto out_write;
-	}
-	inode = fuse_iget_backing(dir->i_sb, 0, backing_inode,
-				  child_path.mnt);
-	if (!inode) {
-		ret = -ENOMEM;
-		goto out_write;
-	}
-	ret = fuse_bpf_transfer_create_prog(dir, entry, inode);
-	if (ret) {
-		iput(inode);
-		goto out_write;
-	}
-	ret = d_instantiate_no_diralias(entry, inode);
-	if (ret)
-		goto out_write;
-
-	fuse_bpf_copy_parent_attr(dir, backing_dir);
-	fuse_invalidate_entry_cache(entry);
-	ret = 0;
-
-out_write:
-	if (ret && created) {
-		rollback = fuse_bpf_rollback_create(&parent_path,
-					    &child_path, false);
-		if (rollback)
-			fuse_invalidate_entry_cache(entry);
-		fuse_bpf_copy_parent_attr(dir, backing_dir);
-	}
-	inode_unlock(backing_dir);
-	mnt_drop_write(parent_path.mnt);
-out_paths:
-	fuse_put_backing_path(&child_path);
-	fuse_put_backing_path(&parent_path);
-out_link:
-	kfree(link_copy);
-out_name:
-	kfree(name_copy);
-	return ret;
-}
-#endif
-
 static int fuse_symlink(struct inode *dir, struct dentry *entry,
 			const char *link)
 {
 	struct fuse_conn *fc = get_fuse_conn(dir);
 	unsigned len = strlen(link) + 1;
 	FUSE_ARGS(args);
-
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(dir))
-		return fuse_bpf_symlink(dir, entry, link, len);
-#endif
 
 	args.in.h.opcode = FUSE_SYMLINK;
 	args.in.numargs = 2;
@@ -1698,354 +731,12 @@ void fuse_update_ctime(struct inode *inode)
 	}
 }
 
-#ifdef CONFIG_FUSE_BPF
-static int fuse_bpf_remove_paths(struct inode *dir, struct dentry *entry,
-				 bool directory,
-				 struct path *parent_path,
-				 struct path *child_path)
-{
-	struct fuse_inode *dir_fi = get_fuse_inode(dir);
-	struct inode *inode = d_inode(entry);
-	struct fuse_inode *fi;
-	struct inode *backing_dir;
-	struct inode *backing_inode;
-
-	*parent_path = (struct path) { };
-	*child_path = (struct path) { };
-	if (!inode || entry->d_parent == entry ||
-	    d_inode(entry->d_parent) != dir)
-		return -ESTALE;
-	if (directory != S_ISDIR(inode->i_mode))
-		return directory ? -ENOTDIR : -EISDIR;
-
-	fi = get_fuse_inode(inode);
-	if (!dir_fi->backing_inode || !dir_fi->backing_mnt ||
-	    !fi->backing_inode || !fi->backing_mnt)
-		return -EOPNOTSUPP;
-	if (!get_fuse_backing_path(entry->d_parent, parent_path))
-		return -EBADF;
-	if (!get_fuse_backing_path(entry, child_path)) {
-		fuse_put_backing_path(parent_path);
-		return -EBADF;
-	}
-
-	backing_dir = d_inode(parent_path->dentry);
-	backing_inode = d_inode(child_path->dentry);
-	if (!backing_dir || !backing_inode ||
-	    backing_dir == dir || backing_inode == inode ||
-	    backing_dir != dir_fi->backing_inode ||
-	    parent_path->mnt != dir_fi->backing_mnt ||
-	    backing_inode != fi->backing_inode ||
-	    child_path->mnt != fi->backing_mnt ||
-	    child_path->mnt != parent_path->mnt ||
-	    child_path->dentry->d_parent != parent_path->dentry ||
-	    unlikely(d_unhashed(child_path->dentry)) ||
-	    directory != S_ISDIR(backing_inode->i_mode)) {
-		fuse_put_backing_path(child_path);
-		fuse_put_backing_path(parent_path);
-		return -ESTALE;
-	}
-	return 0;
-}
-
-static void fuse_bpf_sync_link_attr(struct inode *inode,
-				       struct inode *backing_inode)
-{
-	struct fuse_conn *fc = get_fuse_conn(inode);
-	struct fuse_inode *fi = get_fuse_inode(inode);
-
-	spin_lock(&fc->lock);
-	inode->i_atime = backing_inode->i_atime;
-	inode->i_mtime = backing_inode->i_mtime;
-	inode->i_ctime = backing_inode->i_ctime;
-	i_size_write(inode, i_size_read(backing_inode));
-	set_nlink(inode, backing_inode->i_nlink);
-	fi->attr_version = ++fc->attr_version;
-	spin_unlock(&fc->lock);
-}
-
-static int fuse_bpf_remove(struct inode *dir, struct dentry *entry,
-			   bool directory)
-{
-	struct fuse_bpf_args args = { };
-	struct fuse_bpf_args backup = { };
-	struct path parent_path = { };
-	struct path child_path = { };
-	struct inode *backing_dir;
-	struct inode *backing_inode;
-	struct inode *delegated_inode = NULL;
-	char *name;
-	size_t name_len;
-	int ret;
-
-	name = fuse_bpf_create_name(entry, &name_len);
-	if (IS_ERR(name))
-		return PTR_ERR(name);
-	args.nodeid = get_node_id(dir);
-	args.opcode = directory ? FUSE_RMDIR : FUSE_UNLINK;
-	args.in_numargs = 1;
-	args.in_args[0].size = name_len;
-	args.in_args[0].value = name;
-
-	ret = fuse_bpf_prepare_lower_only(dir, &args, &backup);
-	if (ret)
-		goto out_name;
-	if (args.opcode != (directory ? FUSE_RMDIR : FUSE_UNLINK) ||
-	    args.nodeid != get_node_id(dir) || args.flags ||
-	    args.in_numargs != 1 || args.out_numargs || args.error_in ||
-	    args.in_args[0].value != name ||
-	    args.in_args[0].size != name_len ||
-	    args.in_args[0].end_offset != name + name_len ||
-	    name[name_len - 1] ||
-	    memcmp(name, entry->d_name.name, name_len - 1)) {
-		ret = -EOPNOTSUPP;
-		goto out_name;
-	}
-
-	ret = fuse_bpf_remove_paths(dir, entry, directory,
-				    &parent_path, &child_path);
-	if (ret)
-		goto out_name;
-	backing_dir = d_inode(parent_path.dentry);
-	backing_inode = d_inode(child_path.dentry);
-	ihold(backing_inode);
-
-	ret = mnt_want_write(parent_path.mnt);
-	if (ret)
-		goto out_inode;
-	if (directory) {
-		inode_lock_nested(backing_dir, I_MUTEX_PARENT);
-		ret = fuse_bpf_relookup(entry, &parent_path,
-					&child_path);
-		if (!ret && d_inode(child_path.dentry) != backing_inode)
-			ret = -ESTALE;
-		if (!ret)
-			ret = vfs_rmdir2(parent_path.mnt, backing_dir,
-					 child_path.dentry);
-		inode_unlock(backing_dir);
-	} else {
-retry_unlink:
-		inode_lock_nested(backing_dir, I_MUTEX_PARENT);
-		ret = fuse_bpf_relookup(entry, &parent_path,
-					&child_path);
-		if (!ret && d_inode(child_path.dentry) != backing_inode)
-			ret = -ESTALE;
-		if (!ret)
-			ret = vfs_unlink2(parent_path.mnt, backing_dir,
-					  child_path.dentry,
-					  &delegated_inode);
-		inode_unlock(backing_dir);
-		if (delegated_inode) {
-			int delegated_ret;
-
-			delegated_ret = break_deleg_wait(&delegated_inode);
-			if (!delegated_ret)
-				goto retry_unlink;
-			ret = delegated_ret;
-		}
-	}
-	mnt_drop_write(parent_path.mnt);
-	if (ret)
-		goto out_inode;
-
-	fuse_bpf_sync_link_attr(d_inode(entry), backing_inode);
-	fuse_bpf_copy_parent_attr(dir, backing_dir);
-	fuse_invalidate_entry_cache(entry);
-
-out_inode:
-	iput(backing_inode);
-	fuse_put_backing_path(&child_path);
-	fuse_put_backing_path(&parent_path);
-out_name:
-	kfree(name);
-	return ret;
-}
-
-static int fuse_bpf_link_paths(struct dentry *entry,
-			       struct inode *newdir,
-			       struct dentry *newent,
-			       struct path *source_path,
-			       struct path *parent_path,
-			       struct path *child_path)
-{
-	struct inode *inode = d_inode(entry);
-	struct fuse_inode *fi;
-	struct inode *backing_inode;
-	struct inode *backing_dir;
-	int ret;
-
-	*source_path = (struct path) { };
-	if (!inode || S_ISDIR(inode->i_mode) ||
-	    inode->i_sb != newdir->i_sb)
-		return -EXDEV;
-	fi = get_fuse_inode(inode);
-	if (!fi->backing_inode || !fi->backing_mnt)
-		return -EOPNOTSUPP;
-
-	ret = fuse_bpf_create_paths(newdir, newent, parent_path,
-				    child_path);
-	if (ret)
-		return ret;
-	if (!get_fuse_backing_path(entry, source_path)) {
-		ret = -EBADF;
-		goto out_paths;
-	}
-
-	backing_inode = d_inode(source_path->dentry);
-	backing_dir = d_inode(parent_path->dentry);
-	if (!backing_inode || !backing_dir ||
-	    backing_inode == inode || backing_dir == newdir ||
-	    backing_inode != fi->backing_inode ||
-	    source_path->mnt != fi->backing_mnt ||
-	    source_path->mnt != parent_path->mnt ||
-	    source_path->dentry == child_path->dentry ||
-	    unlikely(d_unhashed(source_path->dentry)) ||
-	    S_ISDIR(backing_inode->i_mode) ||
-	    ((backing_inode->i_mode ^ inode->i_mode) & S_IFMT) ||
-	    backing_inode->i_sb != backing_dir->i_sb) {
-		ret = -ESTALE;
-		goto out_source;
-	}
-	return 0;
-
- out_source:
-	fuse_put_backing_path(source_path);
- out_paths:
-	fuse_put_backing_path(child_path);
-	fuse_put_backing_path(parent_path);
-	return ret;
-}
-
-static int fuse_bpf_link(struct dentry *entry, struct inode *newdir,
-			 struct dentry *newent)
-{
-	struct inode *inode = d_inode(entry);
-	struct fuse_link_in inarg = { };
-	struct fuse_link_in original;
-	struct fuse_bpf_args args = { };
-	struct fuse_bpf_args backup = { };
-	struct path source_path = { };
-	struct path parent_path = { };
-	struct path child_path = { };
-	struct inode *backing_inode;
-	struct inode *backing_dir;
-	struct inode *linked_inode = NULL;
-	struct inode *delegated_inode = NULL;
-	char *name;
-	size_t name_len;
-	int ret;
-
-	name = fuse_bpf_create_name(newent, &name_len);
-	if (IS_ERR(name))
-		return PTR_ERR(name);
-	inarg.oldnodeid = get_node_id(inode);
-	original = inarg;
-	args.nodeid = get_node_id(newdir);
-	args.opcode = FUSE_LINK;
-	args.in_numargs = 2;
-	args.in_args[0].size = sizeof(inarg);
-	args.in_args[0].value = &inarg;
-	args.in_args[1].size = name_len;
-	args.in_args[1].value = name;
-
-	ret = fuse_bpf_prepare_lower_only(newdir, &args, &backup);
-	if (ret)
-		goto out_name;
-	if (args.opcode != FUSE_LINK ||
-	    args.nodeid != get_node_id(newdir) || args.flags ||
-	    args.in_numargs != 2 || args.out_numargs || args.error_in ||
-	    args.in_args[0].value != &inarg ||
-	    args.in_args[1].value != name ||
-	    args.in_args[0].size != sizeof(inarg) ||
-	    args.in_args[1].size != name_len ||
-	    args.in_args[0].end_offset !=
-			(char *)&inarg + sizeof(inarg) ||
-	    args.in_args[1].end_offset != name + name_len ||
-	    memcmp(&inarg, &original, sizeof(inarg)) ||
-	    name[name_len - 1] ||
-	    memcmp(name, newent->d_name.name, name_len - 1)) {
-		ret = -EOPNOTSUPP;
-		goto out_name;
-	}
-
-	ret = fuse_bpf_link_paths(entry, newdir, newent, &source_path,
-				  &parent_path, &child_path);
-	if (ret)
-		goto out_name;
-	backing_inode = d_inode(source_path.dentry);
-	backing_dir = d_inode(parent_path.dentry);
-	linked_inode = igrab(inode);
-	if (!linked_inode) {
-		ret = -ENOENT;
-		goto out_paths;
-	}
-
-	ret = mnt_want_write(parent_path.mnt);
-	if (ret)
-		goto out_inode;
- retry_link:
-	inode_lock_nested(backing_dir, I_MUTEX_PARENT);
-	ret = fuse_bpf_relookup(newent, &parent_path, &child_path);
-	if (!ret)
-		ret = vfs_link2(parent_path.mnt, source_path.dentry,
-				backing_dir, child_path.dentry,
-				&delegated_inode);
-	if (!ret) {
-		fuse_bpf_hash_created(&child_path);
-		d_instantiate(newent, linked_inode);
-		linked_inode = NULL;
-	}
-	inode_unlock(backing_dir);
-	if (delegated_inode) {
-		int delegated_ret;
-
-		delegated_ret = break_deleg_wait(&delegated_inode);
-		if (!delegated_ret)
-			goto retry_link;
-		ret = delegated_ret;
-	}
-	mnt_drop_write(parent_path.mnt);
-	if (ret)
-		goto out_inode;
-
-	fuse_bpf_sync_link_attr(inode, backing_inode);
-	fuse_bpf_copy_parent_attr(newdir, backing_dir);
-	fuse_invalidate_entry_cache(newent);
-	ret = 0;
-
- out_inode:
-	if (linked_inode)
-		iput(linked_inode);
- out_paths:
-	fuse_put_backing_path(&source_path);
-	fuse_put_backing_path(&child_path);
-	fuse_put_backing_path(&parent_path);
- out_name:
-	kfree(name);
-	return ret;
-}
-#endif
-
 static int fuse_unlink(struct inode *dir, struct dentry *entry)
 {
 	int err;
 	struct fuse_conn *fc = get_fuse_conn(dir);
 	FUSE_ARGS(args);
 
-	if (fuse_is_bad(dir))
-		return -EIO;
-
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(dir) ||
-	    (d_really_is_positive(entry) &&
-	     fuse_inode_has_backing(d_inode(entry)))) {
-		if (!fuse_inode_has_backing(dir) ||
-		    !d_really_is_positive(entry) ||
-		    !fuse_inode_has_backing(d_inode(entry)))
-			return -EOPNOTSUPP;
-		return fuse_bpf_remove(dir, entry, false);
-	}
-#endif
 	args.in.h.opcode = FUSE_UNLINK;
 	args.in.h.nodeid = get_node_id(dir);
 	args.in.numargs = 1;
@@ -2082,20 +773,6 @@ static int fuse_rmdir(struct inode *dir, struct dentry *entry)
 	struct fuse_conn *fc = get_fuse_conn(dir);
 	FUSE_ARGS(args);
 
-	if (fuse_is_bad(dir))
-		return -EIO;
-
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(dir) ||
-	    (d_really_is_positive(entry) &&
-	     fuse_inode_has_backing(d_inode(entry)))) {
-		if (!fuse_inode_has_backing(dir) ||
-		    !d_really_is_positive(entry) ||
-		    !fuse_inode_has_backing(d_inode(entry)))
-			return -EOPNOTSUPP;
-		return fuse_bpf_remove(dir, entry, true);
-	}
-#endif
 	args.in.h.opcode = FUSE_RMDIR;
 	args.in.h.nodeid = get_node_id(dir);
 	args.in.numargs = 1;
@@ -2110,305 +787,6 @@ static int fuse_rmdir(struct inode *dir, struct dentry *entry)
 		fuse_invalidate_entry(entry);
 	return err;
 }
-
-#ifdef CONFIG_FUSE_BPF
-struct fuse_bpf_rename_paths {
-	struct path old_parent;
-	struct path old_child;
-	struct path new_parent;
-	struct path new_child;
-	struct inode *source_inode;
-	struct inode *target_inode;
-};
-
-static void fuse_bpf_put_rename_paths(struct fuse_bpf_rename_paths *paths)
-{
-	if (paths->target_inode)
-		iput(paths->target_inode);
-	if (paths->source_inode)
-		iput(paths->source_inode);
-	fuse_put_backing_path(&paths->new_child);
-	fuse_put_backing_path(&paths->new_parent);
-	fuse_put_backing_path(&paths->old_child);
-	fuse_put_backing_path(&paths->old_parent);
-}
-
-static int fuse_bpf_get_rename_paths(struct inode *olddir,
-				     struct dentry *oldent,
-				     struct inode *newdir,
-				     struct dentry *newent,
-				     struct fuse_bpf_rename_paths *paths)
-{
-	struct inode *source = d_inode(oldent);
-	struct inode *target = d_inode(newent);
-	struct fuse_inode *old_dir_fi = get_fuse_inode(olddir);
-	struct fuse_inode *new_dir_fi = get_fuse_inode(newdir);
-	struct fuse_inode *source_fi;
-	struct fuse_inode *target_fi = NULL;
-	struct inode *backing_old_dir;
-	struct inode *backing_new_dir;
-	struct inode *backing_source;
-	struct inode *backing_target;
-	int ret = -ESTALE;
-
-	memset(paths, 0, sizeof(*paths));
-	if (!source || oldent == newent ||
-	    oldent->d_parent == oldent || newent->d_parent == newent ||
-	    d_inode(oldent->d_parent) != olddir ||
-	    d_inode(newent->d_parent) != newdir ||
-	    olddir->i_sb != newdir->i_sb || source->i_sb != olddir->i_sb ||
-	    (target && target->i_sb != olddir->i_sb))
-		return -EXDEV;
-	if (!get_fuse_dentry(oldent) || !get_fuse_dentry(newent))
-		return -EIO;
-
-	source_fi = get_fuse_inode(source);
-	if (!old_dir_fi->backing_inode || !old_dir_fi->backing_mnt ||
-	    !new_dir_fi->backing_inode || !new_dir_fi->backing_mnt ||
-	    !source_fi->backing_inode || !source_fi->backing_mnt)
-		return -EOPNOTSUPP;
-	if (target) {
-		target_fi = get_fuse_inode(target);
-		if (!target_fi->backing_inode || !target_fi->backing_mnt)
-			return -EOPNOTSUPP;
-	}
-
-	if (!get_fuse_backing_path(oldent->d_parent, &paths->old_parent))
-		return -EBADF;
-	if (!get_fuse_backing_path(oldent, &paths->old_child))
-		goto out;
-	if (!get_fuse_backing_path(newent->d_parent, &paths->new_parent))
-		goto out;
-	if (!get_fuse_backing_path(newent, &paths->new_child))
-		goto out;
-
-	backing_old_dir = d_inode(paths->old_parent.dentry);
-	backing_new_dir = d_inode(paths->new_parent.dentry);
-	backing_source = d_inode(paths->old_child.dentry);
-	backing_target = d_inode(paths->new_child.dentry);
-	if (!backing_old_dir || !backing_new_dir || !backing_source ||
-	    backing_old_dir == olddir || backing_old_dir == newdir ||
-	    backing_new_dir == olddir || backing_new_dir == newdir ||
-	    backing_source == source || backing_source == olddir ||
-	    backing_source == newdir ||
-	    (backing_target &&
-	     (backing_target == target || backing_target == olddir ||
-	      backing_target == newdir)) ||
-	    backing_old_dir != old_dir_fi->backing_inode ||
-	    backing_new_dir != new_dir_fi->backing_inode ||
-	    backing_source != source_fi->backing_inode ||
-	    paths->old_parent.mnt != old_dir_fi->backing_mnt ||
-	    paths->new_parent.mnt != new_dir_fi->backing_mnt ||
-	    paths->old_child.mnt != source_fi->backing_mnt ||
-	    (target &&
-	     (backing_target != target_fi->backing_inode ||
-	      paths->new_child.mnt != target_fi->backing_mnt)) ||
-	    (!!target != !!backing_target) ||
-	    paths->old_parent.mnt != paths->new_parent.mnt ||
-	    paths->old_parent.mnt != paths->old_child.mnt ||
-	    paths->old_parent.mnt != paths->new_child.mnt ||
-	    paths->old_child.dentry->d_parent != paths->old_parent.dentry ||
-	    paths->new_child.dentry->d_parent != paths->new_parent.dentry ||
-	    paths->old_child.dentry == paths->new_child.dentry ||
-	    unlikely(d_unhashed(paths->old_child.dentry)) ||
-	    (backing_target &&
-	     unlikely(d_unhashed(paths->new_child.dentry))) ||
-	    ((backing_source->i_mode ^ source->i_mode) & S_IFMT) ||
-	    (target &&
-	     ((backing_target->i_mode ^ target->i_mode) & S_IFMT)) ||
-	    backing_old_dir->i_sb != backing_new_dir->i_sb ||
-	    backing_old_dir->i_sb != backing_source->i_sb ||
-	    (backing_target && backing_target->i_sb != backing_old_dir->i_sb) ||
-	    backing_old_dir->i_sb == olddir->i_sb)
-		goto out;
-	if (backing_target == backing_source && target != source)
-		goto out;
-
-	paths->source_inode = backing_source;
-	ihold(paths->source_inode);
-	if (backing_target) {
-		paths->target_inode = backing_target;
-		ihold(paths->target_inode);
-	}
-	return 0;
-
-out:
-	fuse_bpf_put_rename_paths(paths);
-	return ret;
-}
-
-static int fuse_bpf_rename_locked(struct dentry *oldent,
-				  struct dentry *newent,
-				  struct fuse_bpf_rename_paths *paths)
-{
-	struct inode *source = d_inode(paths->old_child.dentry);
-	struct inode *target = d_inode(paths->new_child.dentry);
-
-	if (paths->old_child.dentry->d_parent != paths->old_parent.dentry ||
-	    paths->new_child.dentry->d_parent != paths->new_parent.dentry ||
-	    unlikely(d_unhashed(paths->old_child.dentry)) ||
-	    (target && unlikely(d_unhashed(paths->new_child.dentry))) ||
-	    source != paths->source_inode || target != paths->target_inode ||
-	    d_inode(oldent) == NULL ||
-	    (!!d_inode(newent) != !!paths->target_inode))
-		return -ESTALE;
-	return 0;
-}
-
-static int fuse_bpf_rename(struct inode *olddir, struct dentry *oldent,
-			   struct inode *newdir, struct dentry *newent,
-			   unsigned int flags)
-{
-	struct fuse_rename2_in inarg = { };
-	struct fuse_rename2_in original;
-	size_t inarg_size;
-	u32 opcode;
-	struct fuse_bpf_args args = { };
-	struct fuse_bpf_args backup = { };
-	struct fuse_bpf_rename_paths paths;
-	struct fuse_dentry *new_data;
-	struct path empty_path = { };
-	struct inode *source = d_inode(oldent);
-	struct inode *target = d_inode(newent);
-	struct inode *delegated_inode = NULL;
-	struct dentry *trap;
-	char *old_name;
-	char *new_name;
-	size_t old_name_len;
-	size_t new_name_len;
-	int ret;
-
-	old_name = fuse_bpf_create_name(oldent, &old_name_len);
-	if (IS_ERR(old_name))
-		return PTR_ERR(old_name);
-	new_name = fuse_bpf_create_name(newent, &new_name_len);
-	if (IS_ERR(new_name)) {
-		ret = PTR_ERR(new_name);
-		goto out_old_name;
-	}
-
-	if (flags & ~(RENAME_NOREPLACE | RENAME_EXCHANGE) ||
-	    ((flags & RENAME_NOREPLACE) &&
-	     (flags & RENAME_EXCHANGE))) {
-		ret = -EINVAL;
-		goto out_names;
-	}
-	if ((flags & RENAME_NOREPLACE) && target) {
-		ret = -EEXIST;
-		goto out_names;
-	}
-	if ((flags & RENAME_EXCHANGE) && !target) {
-		ret = -ENOENT;
-		goto out_names;
-	}
-	opcode = flags ? FUSE_RENAME2 : FUSE_RENAME;
-	inarg_size = flags ? sizeof(inarg) : sizeof(struct fuse_rename_in);
-	inarg.newdir = get_node_id(newdir);
-	inarg.flags = flags;
-	original = inarg;
-	args.nodeid = get_node_id(olddir);
-	args.opcode = opcode;
-	args.in_numargs = 3;
-	args.in_args[0].size = inarg_size;
-	args.in_args[0].value = &inarg;
-	args.in_args[1].size = old_name_len;
-	args.in_args[1].value = old_name;
-	args.in_args[2].size = new_name_len;
-	args.in_args[2].value = new_name;
-
-	ret = fuse_bpf_prepare_lower_only(olddir, &args, &backup);
-	if (ret)
-		goto out_names;
-	if (args.opcode != opcode ||
-	    args.nodeid != get_node_id(olddir) || args.flags ||
-	    args.in_numargs != 3 || args.out_numargs || args.error_in ||
-	    args.in_args[0].value != &inarg ||
-	    args.in_args[1].value != old_name ||
-	    args.in_args[2].value != new_name ||
-	    args.in_args[0].size != inarg_size ||
-	    args.in_args[1].size != old_name_len ||
-	    args.in_args[2].size != new_name_len ||
-	    args.in_args[0].end_offset !=
-			(char *)&inarg + inarg_size ||
-	    args.in_args[1].end_offset != old_name + old_name_len ||
-	    args.in_args[2].end_offset != new_name + new_name_len ||
-	    memcmp(&inarg, &original, sizeof(inarg)) ||
-	    old_name[old_name_len - 1] || new_name[new_name_len - 1] ||
-	    memcmp(old_name, oldent->d_name.name, old_name_len - 1) ||
-	    memcmp(new_name, newent->d_name.name, new_name_len - 1)) {
-		ret = -EOPNOTSUPP;
-		goto out_names;
-	}
-
-	ret = fuse_bpf_get_rename_paths(olddir, oldent, newdir, newent,
-					&paths);
-	if (ret)
-		goto out_names;
-	new_data = get_fuse_dentry(newent);
-
-	ret = mnt_want_write(paths.old_parent.mnt);
-	if (ret)
-		goto out_paths;
-retry_rename:
-	trap = lock_rename(paths.old_parent.dentry,
-			   paths.new_parent.dentry);
-	ret = fuse_bpf_relookup(oldent, &paths.old_parent,
-				&paths.old_child);
-	if (ret)
-		goto out_unlock;
-	ret = fuse_bpf_relookup(newent, &paths.new_parent,
-				&paths.new_child);
-	if (ret)
-		goto out_unlock;
-	if (trap == paths.old_child.dentry)
-		ret = -EINVAL;
-	else if (trap == paths.new_child.dentry)
-		ret = flags & RENAME_EXCHANGE ? -EINVAL : -ENOTEMPTY;
-	else
-		ret = fuse_bpf_rename_locked(oldent, newent, &paths);
-	if (!ret)
-		ret = vfs_rename2(paths.old_parent.mnt,
-				  d_inode(paths.old_parent.dentry),
-				  paths.old_child.dentry,
-				  d_inode(paths.new_parent.dentry),
-				  paths.new_child.dentry,
-				  &delegated_inode, flags);
-out_unlock:
-	unlock_rename(paths.old_parent.dentry, paths.new_parent.dentry);
-	if (delegated_inode) {
-		int delegated_ret;
-
-		delegated_ret = break_deleg_wait(&delegated_inode);
-		if (!delegated_ret)
-			goto retry_rename;
-		ret = delegated_ret;
-	}
-	mnt_drop_write(paths.old_parent.mnt);
-	if (ret)
-		goto out_paths;
-
-	fuse_bpf_sync_link_attr(source, paths.source_inode);
-	if (target)
-		fuse_bpf_sync_link_attr(target, paths.target_inode);
-	fuse_bpf_copy_parent_attr(olddir,
-				  d_inode(paths.old_parent.dentry));
-	if (olddir != newdir)
-		fuse_bpf_copy_parent_attr(newdir,
-					  d_inode(paths.new_parent.dentry));
-	if (!(flags & RENAME_EXCHANGE))
-		fuse_replace_backing_path(new_data, &empty_path);
-	fuse_invalidate_entry_cache(oldent);
-	fuse_invalidate_entry_cache(newent);
-
-out_paths:
-	fuse_bpf_put_rename_paths(&paths);
-out_names:
-	kfree(new_name);
-out_old_name:
-	kfree(old_name);
-	return ret;
-}
-#endif
 
 static int fuse_rename_common(struct inode *olddir, struct dentry *oldent,
 			      struct inode *newdir, struct dentry *newent,
@@ -2473,38 +851,9 @@ static int fuse_rename2(struct inode *olddir, struct dentry *oldent,
 	struct fuse_conn *fc = get_fuse_conn(olddir);
 	int err;
 
-	if (fuse_is_bad(olddir))
-		return -EIO;
-
 	if (flags & ~(RENAME_NOREPLACE | RENAME_EXCHANGE))
 		return -EINVAL;
 
-#ifdef CONFIG_FUSE_BPF
-	if ((flags & RENAME_NOREPLACE) && (flags & RENAME_EXCHANGE))
-		return -EINVAL;
-
-	if (fuse_inode_has_backing(olddir) ||
-	    fuse_inode_has_backing(newdir) ||
-	    (d_really_is_positive(oldent) &&
-	     fuse_inode_has_backing(d_inode(oldent))) ||
-	    (d_really_is_positive(newent) &&
-	     fuse_inode_has_backing(d_inode(newent)))) {
-		if ((flags & ~(RENAME_NOREPLACE | RENAME_EXCHANGE)) ||
-		    !fuse_inode_has_backing(olddir) ||
-		    !fuse_inode_has_backing(newdir) ||
-		    !d_really_is_positive(oldent) ||
-		    !fuse_inode_has_backing(d_inode(oldent)) ||
-		    ((flags & RENAME_EXCHANGE) &&
-		     (!d_really_is_positive(newent) ||
-		      !fuse_inode_has_backing(d_inode(newent)))) ||
-		    (!(flags & RENAME_EXCHANGE) &&
-		     d_really_is_positive(newent) &&
-		     !fuse_inode_has_backing(d_inode(newent))))
-			return -EOPNOTSUPP;
-		return fuse_bpf_rename(olddir, oldent, newdir, newent,
-				       flags);
-	}
-#endif
 	if (flags) {
 		if (fc->no_rename2 || fc->minor < 23)
 			return -EINVAL;
@@ -2534,16 +883,6 @@ static int fuse_link(struct dentry *entry, struct inode *newdir,
 	struct fuse_conn *fc = get_fuse_conn(inode);
 	FUSE_ARGS(args);
 
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(inode) ||
-	    fuse_inode_has_backing(newdir)) {
-		if (!fuse_inode_has_backing(inode) ||
-		    !fuse_inode_has_backing(newdir) ||
-		    d_really_is_positive(newent))
-			return -EOPNOTSUPP;
-		return fuse_bpf_link(entry, newdir, newent);
-	}
-#endif
 	memset(&inarg, 0, sizeof(inarg));
 	inarg.oldnodeid = get_node_id(inode);
 	args.in.h.opcode = FUSE_LINK;
@@ -2575,7 +914,7 @@ static int fuse_link(struct dentry *entry, struct inode *newdir,
 	return err;
 }
 
-void fuse_fillattr(struct inode *inode, struct fuse_attr *attr,
+static void fuse_fillattr(struct inode *inode, struct fuse_attr *attr,
 			  struct kstat *stat)
 {
 	unsigned int blkbits;
@@ -2624,10 +963,6 @@ static int fuse_do_getattr(struct inode *inode, struct kstat *stat,
 	FUSE_ARGS(args);
 	u64 attr_version;
 
-#ifdef CONFIG_FUSE_BPF
-	if (get_fuse_inode(inode)->backing_inode)
-		return -EOPNOTSUPP;
-#endif
 	attr_version = fuse_get_attr_version(fc);
 
 	memset(&inarg, 0, sizeof(inarg));
@@ -2651,7 +986,7 @@ static int fuse_do_getattr(struct inode *inode, struct kstat *stat,
 	if (!err) {
 		if (fuse_invalid_attr(&outarg.attr) ||
 		    (inode->i_mode ^ outarg.attr.mode) & S_IFMT) {
-			fuse_make_bad(inode);
+			make_bad_inode(inode);
 			err = -EIO;
 		} else {
 			fuse_change_attributes(inode, &outarg.attr,
@@ -2671,7 +1006,8 @@ int fuse_update_attributes(struct inode *inode, struct kstat *stat,
 	int err;
 	bool r;
 
-	if (time_before64(fi->i_time, get_jiffies_64())) {
+	if (time_before64(fi->i_time, get_jiffies_64()) ||
+			test_bit(FUSE_I_ATTR_FORCE_SYNC, &fi->state)) {
 		r = true;
 		forget_all_cached_acls(inode);
 		err = fuse_do_getattr(inode, stat, file);
@@ -2703,7 +1039,7 @@ int fuse_reverse_inval_entry(struct super_block *sb, u64 parent_nodeid,
 	if (!parent)
 		return -ENOENT;
 
-	inode_lock_nested(parent, I_MUTEX_PARENT);
+	inode_lock(parent);
 	if (!S_ISDIR(parent->i_mode))
 		goto unlock;
 
@@ -2798,10 +1134,6 @@ static int fuse_access(struct inode *inode, int mask)
 
 	BUG_ON(mask & MAY_NOT_BLOCK);
 
-#ifdef CONFIG_FUSE_BPF
-	if (get_fuse_inode(inode)->backing_inode)
-		return -EOPNOTSUPP;
-#endif
 	if (fc->no_access)
 		return 0;
 
@@ -2845,33 +1177,11 @@ static int fuse_perm_getattr(struct inode *inode, int mask)
 static int fuse_permission(struct inode *inode, int mask)
 {
 	struct fuse_conn *fc = get_fuse_conn(inode);
-#ifdef CONFIG_FUSE_BPF
-	struct fuse_inode *fi = get_fuse_inode(inode);
-	struct fuse_err_ret fer;
-#endif
 	bool refreshed = false;
 	int err = 0;
 
-	if (fuse_is_bad(inode))
-		return -EIO;
-
 	if (!fuse_allow_current_process(fc))
 		return -EACCES;
-
-#ifdef CONFIG_FUSE_BPF
-	if (fi->backing_inode) {
-		if (mask & MAY_NOT_BLOCK)
-			return -ECHILD;
-		fer = fuse_bpf_backing(inode, struct fuse_access_io,
-				       fuse_access_initialize,
-				       fuse_access_backing,
-				       fuse_access_finalize, inode, mask);
-		if (fer.ret)
-			return PTR_ERR_OR_ZERO(fer.result);
-		if (!get_node_id(inode))
-			return -EOPNOTSUPP;
-	}
-#endif
 
 	/*
 	 * If attributes are needed, refresh them before proceeding
@@ -2880,7 +1190,8 @@ static int fuse_permission(struct inode *inode, int mask)
 	    ((mask & MAY_EXEC) && S_ISREG(inode->i_mode))) {
 		struct fuse_inode *fi = get_fuse_inode(inode);
 
-		if (time_before64(fi->i_time, get_jiffies_64())) {
+		if (time_before64(fi->i_time, get_jiffies_64()) ||
+		    test_bit(FUSE_I_ATTR_FORCE_SYNC, &fi->state)) {
 			refreshed = true;
 
 			err = fuse_perm_getattr(inode, mask);
@@ -2920,13 +1231,9 @@ static int fuse_permission(struct inode *inode, int mask)
 	return err;
 }
 
-static int fuse_parse_dirfile_common(char *buf, size_t nbytes,
-				     struct file *file,
-				     struct dir_context *ctx,
-				     bool lower, loff_t next_offset)
+static int parse_dirfile(char *buf, size_t nbytes, struct file *file,
+			 struct dir_context *ctx)
 {
-	char *start = buf;
-
 	while (nbytes >= FUSE_NAME_OFFSET) {
 		struct fuse_dirent *dirent = (struct fuse_dirent *) buf;
 		size_t reclen = FUSE_DIRENT_SIZE(dirent);
@@ -2937,28 +1244,16 @@ static int fuse_parse_dirfile_common(char *buf, size_t nbytes,
 		if (memchr(dirent->name, '/', dirent->namelen) != NULL)
 			return -EIO;
 
-		if (lower)
-			ctx->pos = dirent->off;
 		if (!dir_emit(ctx, dirent->name, dirent->namelen,
 			       dirent->ino, dirent->type))
-			return lower && buf == start ? -EINVAL : 0;
+			break;
 
 		buf += reclen;
 		nbytes -= reclen;
-		if (!lower)
-			ctx->pos = dirent->off;
+		ctx->pos = dirent->off;
 	}
 
-	if (lower && !nbytes)
-		ctx->pos = next_offset;
-	(void)file;
 	return 0;
-}
-
-int fuse_parse_dirfile(char *buf, size_t nbytes, struct file *file,
-			 struct dir_context *ctx)
-{
-	return fuse_parse_dirfile_common(buf, nbytes, file, ctx, false, 0);
 }
 
 static int fuse_direntplus_link(struct file *file,
@@ -3023,7 +1318,7 @@ retry:
 			dput(dentry);
 			goto retry;
 		}
-		if (fuse_is_bad(inode)) {
+		if (is_bad_inode(inode)) {
 			dput(dentry);
 			return -EIO;
 		}
@@ -3110,301 +1405,6 @@ static int parse_dirplusfile(char *buf, size_t nbytes, struct file *file,
 	return 0;
 }
 
-#ifdef CONFIG_FUSE_BPF
-struct fuse_bpf_readdir_io {
-	struct fuse_read_in in;
-	struct fuse_read_out out;
-	char *page;
-	loff_t original_pos;
-	loff_t lower_end;
-	size_t bytes;
-	bool executed;
-};
-
-struct fuse_bpf_readdir_ctx {
-	struct dir_context ctx;
-	char *page;
-	size_t bytes;
-	int error;
-};
-
-static int fuse_bpf_readdir_fill(struct dir_context *ctx, const char *name,
-				 int namelen, loff_t offset, u64 ino,
-				 unsigned int type)
-{
-	struct fuse_bpf_readdir_ctx *buffer =
-		container_of(ctx, struct fuse_bpf_readdir_ctx, ctx);
-	struct fuse_dirent *dirent;
-	size_t reclen;
-
-	if (namelen <= 0 || namelen > FUSE_NAME_MAX ||
-	    memchr(name, '/', namelen)) {
-		buffer->error = -EIO;
-		return -EIO;
-	}
-
-	reclen = FUSE_DIRENT_ALIGN(FUSE_NAME_OFFSET + namelen);
-	if (reclen > PAGE_SIZE - buffer->bytes)
-		return 1;
-
-	dirent = (struct fuse_dirent *)(buffer->page + buffer->bytes);
-	memset(dirent, 0, reclen);
-	dirent->ino = ino;
-	dirent->off = offset;
-	dirent->namelen = namelen;
-	dirent->type = type;
-	memcpy(dirent->name, name, namelen);
-	buffer->bytes += reclen;
-	return 0;
-}
-
-static int fuse_bpf_readdir_initialize(struct fuse_bpf_args *args,
-				       struct fuse_bpf_readdir_io *io,
-				       struct file *file,
-				       struct dir_context *ctx,
-				       bool *force_again,
-				       bool *allow_force,
-				       bool is_continued)
-{
-	struct fuse_file *ff = file->private_data;
-
-	if (!ff || !ff->backing_file)
-		return -EBADF;
-	if (ctx->pos < 0)
-		return -EINVAL;
-
-	memset(io, 0, sizeof(*io));
-	io->page = (char *)get_zeroed_page(GFP_KERNEL);
-	if (!io->page)
-		return -ENOMEM;
-
-	io->original_pos = ctx->pos;
-	io->in.fh = ff->fh;
-	io->in.offset = ctx->pos;
-	io->in.size = PAGE_SIZE;
-
-	*args = (struct fuse_bpf_args) {
-		.nodeid = ff->nodeid,
-		.opcode = FUSE_READDIR,
-		.in_numargs = 1,
-		.out_numargs = 2,
-		.flags = FUSE_BPF_OUT_ARGVAR,
-		.in_args[0] = (struct fuse_bpf_in_arg) {
-			.size = sizeof(io->in),
-			.value = &io->in,
-		},
-		.out_args[0] = (struct fuse_bpf_arg) {
-			.size = sizeof(io->out),
-			.value = &io->out,
-		},
-		.out_args[1] = (struct fuse_bpf_arg) {
-			.size = PAGE_SIZE,
-			.value = io->page,
-		},
-	};
-
-	*force_again = false;
-	*allow_force = true;
-	(void)is_continued;
-	return 0;
-}
-
-static int fuse_bpf_readdir_backing(struct fuse_bpf_args *args,
-				    struct file *file,
-				    struct dir_context *ctx,
-				    bool *force_again,
-				    bool *allow_force,
-				    bool is_continued)
-{
-	struct fuse_file *ff = file->private_data;
-	struct file *backing_file = ff ? ff->backing_file : NULL;
-	struct fuse_read_in *in;
-	struct fuse_read_out *out;
-	struct fuse_bpf_readdir_io *io;
-	struct fuse_bpf_readdir_ctx buffer = {
-		.ctx.actor = fuse_bpf_readdir_fill,
-	};
-	int ret;
-
-	if (!backing_file || !S_ISDIR(file_inode(backing_file)->i_mode))
-		return -EBADF;
-	if (file_inode(backing_file) == file_inode(file))
-		return -ELOOP;
-	if (args->opcode != FUSE_READDIR || args->nodeid != ff->nodeid ||
-	    args->flags != FUSE_BPF_OUT_ARGVAR ||
-	    args->in_numargs != 1 || args->out_numargs != 2 ||
-	    !args->in_args[0].value || !args->out_args[0].value ||
-	    !args->out_args[1].value ||
-	    args->in_args[0].size != sizeof(*in) ||
-	    args->out_args[0].size != sizeof(*out) ||
-	    args->out_args[1].size != PAGE_SIZE)
-		return -EINVAL;
-
-	in = (struct fuse_read_in *)args->in_args[0].value;
-	out = args->out_args[0].value;
-	io = container_of(in, struct fuse_bpf_readdir_io, in);
-	buffer.ctx.pos = ctx->pos;
-	buffer.page = io->page;
-	if (out != &io->out || args->out_args[1].value != io->page ||
-	    in->fh != ff->fh || in->offset != (u64)ctx->pos ||
-	    in->size != PAGE_SIZE || in->read_flags || in->lock_owner ||
-	    in->flags || in->padding || out->again || out->padding)
-		return -EOPNOTSUPP;
-
-	/*
-	 * file->f_pos is not updated until the outer getdents call returns.
-	 * During a forced continuation keep the already-advanced lower
-	 * directory stream instead of rewinding it to the original upper
-	 * file position.
-	 */
-	if (!is_continued)
-		backing_file->f_pos = file->f_pos;
-
-	io->executed = true;
-	ret = iterate_dir(backing_file, &buffer.ctx);
-	if (!ret && buffer.error)
-		ret = buffer.error;
-	if (!ret && buffer.ctx.pos < 0)
-		ret = -EIO;
-
-	io->lower_end = buffer.ctx.pos;
-	io->bytes = buffer.bytes;
-	out->offset = (u64)buffer.ctx.pos;
-	out->again = 0;
-	out->padding = 0;
-	args->out_args[1].size = buffer.bytes;
-	args->out_args[1].end_offset = io->page + buffer.bytes;
-
-	if (!buffer.bytes)
-		*allow_force = false;
-	(void)force_again;
-	return ret;
-}
-
-static void *fuse_bpf_readdir_finalize(struct fuse_bpf_args *args,
-				       struct file *file,
-				       struct dir_context *ctx,
-				       bool *force_again,
-				       bool *allow_force,
-				       bool is_continued)
-{
-	struct fuse_file *ff = file->private_data;
-	struct fuse_read_in *in;
-	struct fuse_read_out *out;
-	struct fuse_bpf_readdir_io *io;
-	u32 expected_in;
-	int error = (s32)args->error_in;
-	int ret = 0;
-
-	/*
-	 * The first input remains the kernel-owned read request through the
-	 * prefilter, backing execution, postfilter, and daemon continuation.
-	 * Recover the I/O object first so the staging page is released on all
-	 * initialized error paths.
-	 */
-	if (!args->in_numargs || !args->in_args[0].value ||
-	    args->in_args[0].size != sizeof(*in))
-		return ERR_PTR(-EIO);
-
-	in = (struct fuse_read_in *)args->in_args[0].value;
-	io = container_of(in, struct fuse_bpf_readdir_io, in);
-
-	if (error) {
-		ret = error < 0 ? error : -EIO;
-		goto out;
-	}
-
-	if (args->opcode == FUSE_READDIR)
-		expected_in = 1;
-	else if (args->opcode == (FUSE_READDIR | FUSE_POSTFILTER))
-		expected_in = 3;
-	else {
-		ret = -EIO;
-		goto out;
-	}
-
-	if (!ff || !ff->backing_file ||
-	    args->nodeid != ff->nodeid ||
-	    args->flags != FUSE_BPF_OUT_ARGVAR ||
-	    args->in_numargs != expected_in ||
-	    args->out_numargs != 2 ||
-	    !args->out_args[0].value || !args->out_args[1].value ||
-	    args->out_args[0].size != sizeof(*out) ||
-	    args->out_args[1].size > PAGE_SIZE ||
-	    args->out_args[0].value != &io->out ||
-	    args->out_args[1].value != io->page) {
-		ret = -EIO;
-		goto out;
-	}
-
-	out = args->out_args[0].value;
-	if (expected_in == 3 &&
-	    (!args->in_args[1].value || !args->in_args[2].value ||
-	     args->in_args[1].value != &io->out ||
-	     args->in_args[1].size != sizeof(io->out) ||
-	     args->in_args[2].value != io->page ||
-	     args->in_args[2].size > PAGE_SIZE)) {
-		ret = -EIO;
-		goto out;
-	}
-	if (out->padding || out->offset > LLONG_MAX) {
-		ret = -EIO;
-		goto out;
-	}
-
-	ret = fuse_parse_dirfile_common(io->page, args->out_args[1].size,
-					file, ctx, true,
-					(loff_t)out->offset);
-	*force_again = !!out->again;
-	if (*force_again && !*allow_force)
-		ret = -EINVAL;
-
-	if (!ret)
-		ff->backing_file->f_pos = ctx->pos;
-	else
-		ff->backing_file->f_pos = io->original_pos;
-
-out:
-	if (io->executed)
-		fuse_invalidate_atime(file_inode(file));
-	free_page((unsigned long)io->page);
-	io->page = NULL;
-	(void)is_continued;
-	return ret ? ERR_PTR(ret) : NULL;
-}
-
-static int fuse_bpf_readdir(struct file *file, struct dir_context *ctx)
-{
-	struct inode *inode = file_inode(file);
-	struct fuse_err_ret result;
-	bool allow_force = true;
-	bool force_again = false;
-	bool is_continued = false;
-
-again:
-	result = fuse_bpf_backing(inode, struct fuse_bpf_readdir_io,
-				  fuse_bpf_readdir_initialize,
-				  fuse_bpf_readdir_backing,
-				  fuse_bpf_readdir_finalize,
-				  file, ctx, &force_again, &allow_force,
-				  is_continued);
-	if (force_again && !IS_ERR(result.result)) {
-		is_continued = true;
-		goto again;
-	}
-
-	if (result.ret)
-		return PTR_ERR_OR_ZERO(result.result);
-
-	/*
-	 * Never mix a live lower directory handle with the classic daemon
-	 * READDIR stream; their cookies and handle ownership are unrelated.
-	 */
-	return -EOPNOTSUPP;
-}
-#endif
-
-
 static int fuse_readdir(struct file *file, struct dir_context *ctx)
 {
 	int plus, err;
@@ -3416,13 +1416,8 @@ static int fuse_readdir(struct file *file, struct dir_context *ctx)
 	u64 attr_version = 0;
 	bool locked;
 
-	if (fuse_is_bad(inode))
+	if (is_bad_inode(inode))
 		return -EIO;
-
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_file_has_backing(file))
-		return fuse_bpf_readdir(file, ctx);
-#endif
 
 	req = fuse_get_req(fc, 1);
 	if (IS_ERR(req))
@@ -3459,7 +1454,7 @@ static int fuse_readdir(struct file *file, struct dir_context *ctx)
 						file, ctx,
 						attr_version);
 		} else {
-			err = fuse_parse_dirfile(page_address(page), nbytes, file,
+			err = parse_dirfile(page_address(page), nbytes, file,
 					    ctx);
 		}
 	}
@@ -3468,82 +1463,6 @@ static int fuse_readdir(struct file *file, struct dir_context *ctx)
 	fuse_invalidate_atime(inode);
 	return err;
 }
-
-#ifdef CONFIG_FUSE_BPF
-static ssize_t fuse_bpf_readlink(struct inode *inode,
-				 struct dentry *dentry,
-				 char *link, size_t capacity)
-{
-	struct fuse_inode *fi = get_fuse_inode(inode);
-	struct fuse_bpf_args args = { };
-	struct fuse_bpf_args backup = { };
-	struct delayed_call lower_done = { };
-	struct path path = { };
-	struct inode *backing_inode;
-	const char *target;
-	size_t length;
-	int ret;
-
-	args.nodeid = get_node_id(inode);
-	args.opcode = FUSE_READLINK;
-	args.out_numargs = 1;
-	args.flags = FUSE_BPF_OUT_ARGVAR;
-	args.out_args[0].size = capacity;
-	args.out_args[0].value = link;
-
-	ret = fuse_bpf_prepare_lower_only(inode, &args, &backup);
-	if (ret)
-		return ret;
-	if (args.opcode != FUSE_READLINK ||
-	    args.nodeid != get_node_id(inode) ||
-	    args.flags != FUSE_BPF_OUT_ARGVAR || args.in_numargs ||
-	    args.out_numargs != 1 || args.error_in ||
-	    args.out_args[0].value != link ||
-	    args.out_args[0].size != capacity ||
-	    args.out_args[0].end_offset != link + capacity)
-		return -EIO;
-	if (d_inode(dentry) != inode ||
-	    !get_fuse_backing_path(dentry, &path))
-		return -ESTALE;
-	backing_inode = d_inode(path.dentry);
-	if (!backing_inode || backing_inode != fi->backing_inode ||
-	    path.mnt != fi->backing_mnt ||
-	    !S_ISLNK(backing_inode->i_mode)) {
-		ret = -ESTALE;
-		goto out_path;
-	}
-
-	target = vfs_get_link(path.dentry, &lower_done);
-	if (IS_ERR_OR_NULL(target)) {
-		ret = target ? PTR_ERR(target) : -EIO;
-		goto out_done;
-	}
-	length = strnlen(target, capacity + 1);
-	if (length > capacity) {
-		ret = -ENAMETOOLONG;
-		goto out_done;
-	}
-	memcpy(link, target, length);
-	link[length] = '\0';
-	args.out_args[0].size = length;
-	args.out_args[0].end_offset = link + length;
-	touch_atime(&path);
-
-	if (args.out_args[0].value != link ||
-	    args.out_args[0].size != length ||
-	    args.out_args[0].end_offset != link + length) {
-		ret = -EIO;
-		goto out_done;
-	}
-	ret = length;
-
-out_done:
-	do_delayed_call(&lower_done);
-out_path:
-	fuse_put_backing_path(&path);
-	return ret;
-}
-#endif
 
 static const char *fuse_get_link(struct dentry *dentry,
 				 struct inode *inode,
@@ -3557,26 +1476,9 @@ static const char *fuse_get_link(struct dentry *dentry,
 	if (!dentry)
 		return ERR_PTR(-ECHILD);
 
-	if (fuse_is_bad(inode))
-		return ERR_PTR(-EIO);
-
 	link = kmalloc(PAGE_SIZE, GFP_KERNEL);
 	if (!link)
 		return ERR_PTR(-ENOMEM);
-
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(inode)) {
-		ret = fuse_bpf_readlink(inode, dentry, link,
-					PAGE_SIZE - 1);
-		fuse_invalidate_atime(inode);
-		if (ret < 0) {
-			kfree(link);
-			return ERR_PTR(ret);
-		}
-		set_delayed_call(done, kfree_link, link);
-		return link;
-	}
-#endif
 
 	args.in.h.opcode = FUSE_READLINK;
 	args.in.h.nodeid = get_node_id(inode);
@@ -3638,6 +1540,58 @@ static long fuse_dir_compat_ioctl(struct file *file, unsigned int cmd,
 				 FUSE_IOCTL_COMPAT | FUSE_IOCTL_DIR);
 }
 
+static bool update_mtime(unsigned ivalid, bool trust_local_mtime)
+{
+	/* Always update if mtime is explicitly set  */
+	if (ivalid & ATTR_MTIME_SET)
+		return true;
+
+	/* Or if kernel i_mtime is the official one */
+	if (trust_local_mtime)
+		return true;
+
+	/* If it's an open(O_TRUNC) or an ftruncate(), don't update */
+	if ((ivalid & ATTR_SIZE) && (ivalid & (ATTR_OPEN | ATTR_FILE)))
+		return false;
+
+	/* In all other cases update */
+	return true;
+}
+
+static void iattr_to_fattr(struct iattr *iattr, struct fuse_setattr_in *arg,
+			   bool trust_local_cmtime)
+{
+	unsigned ivalid = iattr->ia_valid;
+
+	if (ivalid & ATTR_MODE)
+		arg->valid |= FATTR_MODE,   arg->mode = iattr->ia_mode;
+	if (ivalid & ATTR_UID)
+		arg->valid |= FATTR_UID,    arg->uid = from_kuid(&init_user_ns, iattr->ia_uid);
+	if (ivalid & ATTR_GID)
+		arg->valid |= FATTR_GID,    arg->gid = from_kgid(&init_user_ns, iattr->ia_gid);
+	if (ivalid & ATTR_SIZE)
+		arg->valid |= FATTR_SIZE,   arg->size = iattr->ia_size;
+	if (ivalid & ATTR_ATIME) {
+		arg->valid |= FATTR_ATIME;
+		arg->atime = iattr->ia_atime.tv_sec;
+		arg->atimensec = iattr->ia_atime.tv_nsec;
+		if (!(ivalid & ATTR_ATIME_SET))
+			arg->valid |= FATTR_ATIME_NOW;
+	}
+	if ((ivalid & ATTR_MTIME) && update_mtime(ivalid, trust_local_cmtime)) {
+		arg->valid |= FATTR_MTIME;
+		arg->mtime = iattr->ia_mtime.tv_sec;
+		arg->mtimensec = iattr->ia_mtime.tv_nsec;
+		if (!(ivalid & ATTR_MTIME_SET) && !trust_local_cmtime)
+			arg->valid |= FATTR_MTIME_NOW;
+	}
+	if ((ivalid & ATTR_CTIME) && trust_local_cmtime) {
+		arg->valid |= FATTR_CTIME;
+		arg->ctime = iattr->ia_ctime.tv_sec;
+		arg->ctimensec = iattr->ia_ctime.tv_nsec;
+	}
+}
+
 /*
  * Prevent concurrent writepages on inode
  *
@@ -3655,7 +1609,7 @@ void fuse_set_nowrite(struct inode *inode)
 	BUG_ON(fi->writectr < 0);
 	fi->writectr += FUSE_NOWRITE;
 	spin_unlock(&fc->lock);
-	wait_event(fi->page_waitq, fi->writectr == FUSE_NOWRITE);
+	fuse_wait_event(fi->page_waitq, fi->writectr == FUSE_NOWRITE);
 }
 
 /*
@@ -3707,10 +1661,6 @@ int fuse_flush_times(struct inode *inode, struct fuse_file *ff)
 	struct fuse_setattr_in inarg;
 	struct fuse_attr_out outarg;
 
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(inode))
-		return -EOPNOTSUPP;
-#endif
 	memset(&inarg, 0, sizeof(inarg));
 	memset(&outarg, 0, sizeof(outarg));
 
@@ -3760,21 +1710,6 @@ int fuse_do_setattr(struct dentry *dentry, struct iattr *attr,
 	err = setattr_prepare(dentry, attr);
 	if (err)
 		return err;
-
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(inode)) {
-		struct fuse_err_ret result;
-
-		result = fuse_bpf_backing(inode, struct fuse_setattr_io,
-					  fuse_setattr_initialize,
-					  fuse_setattr_backing,
-					  fuse_setattr_finalize,
-					  dentry, attr, file);
-		if (result.ret)
-			return PTR_ERR_OR_ZERO(result.result);
-		return -EOPNOTSUPP;
-	}
-#endif
 
 	if (attr->ia_valid & ATTR_OPEN) {
 		/* This is coming from open(..., ... | O_TRUNC); */
@@ -3839,7 +1774,7 @@ int fuse_do_setattr(struct dentry *dentry, struct iattr *attr,
 
 	if (fuse_invalid_attr(&outarg.attr) ||
 	    (inode->i_mode ^ outarg.attr.mode) & S_IFMT) {
-		fuse_make_bad(inode);
+		make_bad_inode(inode);
 		err = -EIO;
 		goto error;
 	}
@@ -3895,20 +1830,10 @@ static int fuse_setattr(struct dentry *entry, struct iattr *attr)
 	struct file *file = (attr->ia_valid & ATTR_FILE) ? attr->ia_file : NULL;
 	int ret;
 
-	if (fuse_is_bad(inode))
-		return -EIO;
-
 	if (!fuse_allow_current_process(get_fuse_conn(inode)))
 		return -EACCES;
 
 	if (attr->ia_valid & (ATTR_KILL_SUID | ATTR_KILL_SGID)) {
-#ifdef CONFIG_FUSE_BPF
-		if (fuse_inode_has_backing(inode)) {
-			/* Let the lower inode derive its own exact mode. */
-			attr->ia_valid &= ~ATTR_MODE;
-			goto setattr;
-		}
-#endif
 		attr->ia_valid &= ~(ATTR_KILL_SUID | ATTR_KILL_SGID |
 				    ATTR_MODE);
 
@@ -3941,9 +1866,6 @@ static int fuse_setattr(struct dentry *entry, struct iattr *attr)
 	if (!attr->ia_valid)
 		return 0;
 
-#ifdef CONFIG_FUSE_BPF
-setattr:
-#endif
 	ret = fuse_do_setattr(entry, attr, file);
 	if (!ret) {
 		/*
@@ -3965,36 +1887,9 @@ static int fuse_getattr(struct vfsmount *mnt, struct dentry *entry,
 {
 	struct inode *inode = d_inode(entry);
 	struct fuse_conn *fc = get_fuse_conn(inode);
-#ifdef CONFIG_FUSE_BPF
-	struct fuse_inode *fi = get_fuse_inode(inode);
-	struct fuse_err_ret fer;
-	u64 attr_version;
-	struct path path;
-#endif
-
-	if (fuse_is_bad(inode))
-		return -EIO;
 
 	if (!fuse_allow_current_process(fc))
 		return -EACCES;
-
-#ifdef CONFIG_FUSE_BPF
-	if (fi->backing_inode) {
-		attr_version = fuse_get_attr_version(fc);
-		path.mnt = mnt;
-		path.dentry = entry;
-		fer = fuse_bpf_backing(inode, struct fuse_getattr_io,
-				       fuse_getattr_initialize,
-				       fuse_getattr_backing,
-				       fuse_getattr_finalize, inode, &path,
-				       stat, 0, 0,
-				       attr_version);
-		if (fer.ret)
-			return PTR_ERR_OR_ZERO(fer.result);
-		if (!get_node_id(inode))
-			return -EOPNOTSUPP;
-	}
-#endif
 
 	return fuse_update_attributes(inode, stat, NULL, NULL);
 }

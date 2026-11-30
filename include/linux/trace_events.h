@@ -34,8 +34,7 @@ const char *trace_print_bitmask_seq(struct trace_seq *p, void *bitmask_ptr,
 				    unsigned int bitmask_size);
 
 const char *trace_print_hex_seq(struct trace_seq *p,
-				const unsigned char *buf, int len,
-				bool spacing);
+				const unsigned char *buf, int len);
 
 const char *trace_print_array_seq(struct trace_seq *p,
 				   const void *buf, int count,
@@ -457,17 +456,8 @@ trace_trigger_soft_disabled(struct trace_event_file *file)
 
 #ifdef CONFIG_BPF_EVENTS
 unsigned int trace_call_bpf(struct trace_event_call *call, void *ctx);
-int perf_event_attach_bpf_prog(struct perf_event *event,
-			       struct bpf_prog *prog, u64 bpf_cookie);
+int perf_event_attach_bpf_prog(struct perf_event *event, struct bpf_prog *prog);
 void perf_event_detach_bpf_prog(struct perf_event *event);
-int perf_event_query_prog_array(struct perf_event *event, void __user *info);
-int bpf_probe_register(struct bpf_raw_event_map *btp, struct bpf_prog *prog);
-int bpf_probe_unregister(struct bpf_raw_event_map *btp, struct bpf_prog *prog);
-struct bpf_raw_event_map *bpf_get_raw_tracepoint(const char *name);
-void bpf_put_raw_tracepoint(struct bpf_raw_event_map *btp);
-int bpf_get_perf_event_info(const struct perf_event *event, u32 *prog_id,
-			    u32 *fd_type, const char **buf,
-			    u64 *probe_offset, u64 *probe_addr);
 #else
 static inline unsigned int trace_call_bpf(struct trace_event_call *call, void *ctx)
 {
@@ -475,41 +465,13 @@ static inline unsigned int trace_call_bpf(struct trace_event_call *call, void *c
 }
 
 static inline int
-perf_event_attach_bpf_prog(struct perf_event *event,
-			   struct bpf_prog *prog, u64 bpf_cookie)
+perf_event_attach_bpf_prog(struct perf_event *event, struct bpf_prog *prog)
 {
 	return -EOPNOTSUPP;
 }
 
 static inline void perf_event_detach_bpf_prog(struct perf_event *event) { }
 
-static inline int
-perf_event_query_prog_array(struct perf_event *event, void __user *info)
-{
-	return -EOPNOTSUPP;
-}
-static inline int bpf_probe_register(struct bpf_raw_event_map *btp, struct bpf_prog *p)
-{
-	return -EOPNOTSUPP;
-}
-static inline int bpf_probe_unregister(struct bpf_raw_event_map *btp, struct bpf_prog *p)
-{
-	return -EOPNOTSUPP;
-}
-static inline struct bpf_raw_event_map *bpf_get_raw_tracepoint(const char *name)
-{
-	return NULL;
-}
-static inline void bpf_put_raw_tracepoint(struct bpf_raw_event_map *btp)
-{
-}
-static inline int bpf_get_perf_event_info(const struct perf_event *event,
-					  u32 *prog_id, u32 *fd_type,
-					  const char **buf, u64 *probe_offset,
-					  u64 *probe_addr)
-{
-	return -EOPNOTSUPP;
-}
 #endif
 
 enum {
@@ -562,82 +524,12 @@ extern int  perf_trace_init(struct perf_event *event);
 extern void perf_trace_destroy(struct perf_event *event);
 extern int  perf_trace_add(struct perf_event *event, int flags);
 extern void perf_trace_del(struct perf_event *event, int flags);
-#ifdef CONFIG_KPROBE_EVENTS
-extern int  perf_kprobe_init(struct perf_event *event, bool is_retprobe);
-extern void perf_kprobe_destroy(struct perf_event *event);
-extern int bpf_get_kprobe_info(const struct perf_event *event,
-			       u32 *fd_type, const char **symbol,
-			       u64 *probe_offset, u64 *probe_addr,
-			       bool perf_type_tracepoint);
-#endif
-#ifdef CONFIG_UPROBE_EVENTS
-extern int bpf_get_uprobe_info(const struct perf_event *event,
-			       u32 *fd_type, const char **filename,
-			       u64 *probe_offset, u64 *probe_addr,
-			       bool perf_type_tracepoint);
-#endif
-#ifdef CONFIG_UPROBE_EVENTS
-extern int  perf_uprobe_init(struct perf_event *event, bool is_retprobe);
-extern void perf_uprobe_destroy(struct perf_event *event);
-#endif
 extern int  ftrace_profile_set_filter(struct perf_event *event, int event_id,
 				     char *filter_str);
 extern void ftrace_profile_free_filter(struct perf_event *event);
 void perf_trace_buf_update(void *record, u16 type);
 void *perf_trace_buf_alloc(int size, struct pt_regs **regs, int *rctxp);
 
-void bpf_trace_run1(struct bpf_prog *prog, u64 arg1);
-void bpf_trace_run2(struct bpf_prog *prog, u64 arg1, u64 arg2);
-void bpf_trace_run3(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3);
-void bpf_trace_run4(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4);
-void bpf_trace_run5(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5);
-void bpf_trace_run6(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6);
-void bpf_trace_run7(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6, u64 arg7);
-void bpf_trace_run8(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6, u64 arg7,
-			u64 arg8);
-void bpf_trace_run9(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6, u64 arg7,
-			u64 arg8, u64 arg9);
-void bpf_trace_run10(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6, u64 arg7,
-			u64 arg8, u64 arg9, u64 arg10);
-void bpf_trace_run11(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6, u64 arg7,
-			u64 arg8, u64 arg9, u64 arg10, u64 arg11);
-void bpf_trace_run12(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6, u64 arg7,
-			u64 arg8, u64 arg9, u64 arg10, u64 arg11, u64 arg12);
-void bpf_trace_run13(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6, u64 arg7,
-			u64 arg8, u64 arg9, u64 arg10, u64 arg11, u64 arg12,
-			u64 arg13);
-void bpf_trace_run14(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6, u64 arg7,
-			u64 arg8, u64 arg9, u64 arg10, u64 arg11, u64 arg12,
-			u64 arg13, u64 arg14);
-void bpf_trace_run15(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6, u64 arg7,
-			u64 arg8, u64 arg9, u64 arg10, u64 arg11, u64 arg12,
-			u64 arg13, u64 arg14, u64 arg15);
-void bpf_trace_run16(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6, u64 arg7,
-			u64 arg8, u64 arg9, u64 arg10, u64 arg11, u64 arg12,
-			u64 arg13, u64 arg14, u64 arg15, u64 arg16);
-void bpf_trace_run17(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6, u64 arg7,
-			u64 arg8, u64 arg9, u64 arg10, u64 arg11, u64 arg12,
-			u64 arg13, u64 arg14, u64 arg15, u64 arg16, u64 arg17);
-void bpf_trace_run18(struct bpf_prog *prog, u64 arg1, u64 arg2,
-			u64 arg3, u64 arg4, u64 arg5, u64 arg6, u64 arg7,
-			u64 arg8, u64 arg9, u64 arg10, u64 arg11, u64 arg12,
-			u64 arg13, u64 arg14, u64 arg15, u64 arg16, u64 arg17,
-			u64 arg18);
 void perf_trace_run_bpf_submit(void *raw_data, int size, int rctx,
 			       struct trace_event_call *call, u64 count,
 			       struct pt_regs *regs, struct hlist_head *head,
@@ -652,9 +544,5 @@ perf_trace_buf_submit(void *raw_data, int size, int rctx, u16 type,
 }
 
 #endif
-
-int perf_event_set_bpf_prog(struct perf_event *event,
-			    struct bpf_prog *prog, u64 bpf_cookie);
-void perf_event_free_bpf_prog(struct perf_event *event);
 
 #endif /* _LINUX_TRACE_EVENT_H */

@@ -94,12 +94,12 @@ static void kcm_update_rx_mux_stats(struct kcm_mux *mux,
 				    struct kcm_psock *psock)
 {
 	STRP_STATS_ADD(mux->stats.rx_bytes,
-		       psock->strp.stats.bytes -
+		       psock->strp.stats.rx_bytes -
 		       psock->saved_rx_bytes);
 	mux->stats.rx_msgs +=
-		psock->strp.stats.msgs - psock->saved_rx_msgs;
-	psock->saved_rx_msgs = psock->strp.stats.msgs;
-	psock->saved_rx_bytes = psock->strp.stats.bytes;
+		psock->strp.stats.rx_msgs - psock->saved_rx_msgs;
+	psock->saved_rx_msgs = psock->strp.stats.rx_msgs;
+	psock->saved_rx_bytes = psock->strp.stats.rx_bytes;
 }
 
 static void kcm_update_tx_mux_stats(struct kcm_mux *mux,
@@ -380,7 +380,7 @@ static int kcm_parse_func_strparser(struct strparser *strp, struct sk_buff *skb)
 	struct kcm_psock *psock = container_of(strp, struct kcm_psock, strp);
 	struct bpf_prog *prog = psock->bpf_prog;
 
-	return bpf_prog_run_pin_on_cpu(prog, skb);
+	return (*prog->bpf_func)(skb, prog->insnsi);
 }
 
 static int kcm_read_sock_done(struct strparser *strp, int err)
@@ -1116,7 +1116,7 @@ static int kcm_recvmsg(struct socket *sock, struct msghdr *msg,
 	struct kcm_sock *kcm = kcm_sk(sk);
 	int err = 0;
 	long timeo;
-	struct strp_msg *stm;
+	struct strp_rx_msg *rxm;
 	int copied = 0;
 	struct sk_buff *skb;
 
@@ -1130,26 +1130,26 @@ static int kcm_recvmsg(struct socket *sock, struct msghdr *msg,
 
 	/* Okay, have a message on the receive queue */
 
-	stm = strp_msg(skb);
+	rxm = strp_rx_msg(skb);
 
-	if (len > stm->full_len)
-		len = stm->full_len;
+	if (len > rxm->full_len)
+		len = rxm->full_len;
 
-	err = skb_copy_datagram_msg(skb, stm->offset, msg, len);
+	err = skb_copy_datagram_msg(skb, rxm->offset, msg, len);
 	if (err < 0)
 		goto out;
 
 	copied = len;
 	if (likely(!(flags & MSG_PEEK))) {
 		KCM_STATS_ADD(kcm->stats.rx_bytes, copied);
-		if (copied < stm->full_len) {
+		if (copied < rxm->full_len) {
 			if (sock->type == SOCK_DGRAM) {
 				/* Truncated message */
 				msg->msg_flags |= MSG_TRUNC;
 				goto msg_finished;
 			}
-			stm->offset += copied;
-			stm->full_len -= copied;
+			rxm->offset += copied;
+			rxm->full_len -= copied;
 		} else {
 msg_finished:
 			/* Finished with message */
@@ -1173,7 +1173,7 @@ static ssize_t kcm_splice_read(struct socket *sock, loff_t *ppos,
 	struct sock *sk = sock->sk;
 	struct kcm_sock *kcm = kcm_sk(sk);
 	long timeo;
-	struct strp_msg *stm;
+	struct strp_rx_msg *rxm;
 	int err = 0;
 	ssize_t copied;
 	struct sk_buff *skb;
@@ -1190,12 +1190,12 @@ static ssize_t kcm_splice_read(struct socket *sock, loff_t *ppos,
 
 	/* Okay, have a message on the receive queue */
 
-	stm = strp_msg(skb);
+	rxm = strp_rx_msg(skb);
 
-	if (len > stm->full_len)
-		len = stm->full_len;
+	if (len > rxm->full_len)
+		len = rxm->full_len;
 
-	copied = skb_splice_bits(skb, sk, stm->offset, pipe, len, flags);
+	copied = skb_splice_bits(skb, sk, rxm->offset, pipe, len, flags);
 	if (copied < 0) {
 		err = copied;
 		goto err_out;
@@ -1203,8 +1203,8 @@ static ssize_t kcm_splice_read(struct socket *sock, loff_t *ppos,
 
 	KCM_STATS_ADD(kcm->stats.rx_bytes, copied);
 
-	stm->offset += copied;
-	stm->full_len -= copied;
+	rxm->offset += copied;
+	rxm->full_len -= copied;
 
 	/* We have no way to return MSG_EOR. If all the bytes have been
 	 * read we still leave the message in the receive socket buffer.
@@ -1374,11 +1374,7 @@ static int kcm_attach(struct socket *sock, struct socket *csock,
 	struct kcm_psock *psock = NULL, *tpsock;
 	struct list_head *head;
 	int index = 0;
-	static const struct strp_callbacks cb = {
-		.rcv_msg = kcm_rcv_strparser,
-		.parse_msg = kcm_parse_func_strparser,
-		.read_sock_done = kcm_read_sock_done,
-	};
+	struct strp_callbacks cb;
 	int err = 0;
 
 	csk = csock->sk;
@@ -1409,6 +1405,11 @@ static int kcm_attach(struct socket *sock, struct socket *csock,
 	psock->mux = mux;
 	psock->sk = csk;
 	psock->bpf_prog = prog;
+
+	cb.rcv_msg = kcm_rcv_strparser;
+	cb.abort_parser = NULL;
+	cb.parse_msg = kcm_parse_func_strparser;
+	cb.read_sock_done = kcm_read_sock_done;
 
 	err = strp_init(&psock->strp, csk, &cb);
 	if (err) {

@@ -8,11 +8,6 @@
  */
 
 
-#ifndef _LINUX_PARSER_H
-#define _LINUX_PARSER_H
-
-#include <linux/types.h>
-
 /* associates an integer enumerator with a pattern string. */
 struct match_token {
 	int token;
@@ -37,5 +32,3 @@ int match_hex(substring_t *, int *result);
 bool match_wildcard(const char *pattern, const char *str);
 size_t match_strlcpy(char *, const substring_t *, size_t);
 char *match_strdup(const substring_t *);
-
-#endif /* _LINUX_PARSER_H */

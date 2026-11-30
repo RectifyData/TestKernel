@@ -17,15 +17,6 @@ report={"kernel_version":".".join(re.search(r"^"+k+r"\s*=\s*(\d+)",source("Makef
 "bpf_uapi_tokens":{x:bool(re.search(r"\b"+x+r"\b",bpf)) for x in symbols},
 "binder_uapi_tokens":{x:bool(re.search(r"\b"+x+r"\b",binder)) for x in bind},
 "madvise_wipeonfork_source":all(x in source(p) for p,x in [("mm/madvise.c","case MADV_WIPEONFORK:"),("kernel/fork.c","VM_WIPEONFORK"),("include/uapi/asm-generic/mman-common.h","MADV_WIPEONFORK")]),
-"cpuset_v2_mode_source": "CGRP_ROOT_CPUSET_V2_MODE" in source("kernel/cgroup.c") and "is_in_v2_mode" in source("kernel/cpuset.c"),
-"netlink_xperm_legacy_parse_only": "AVTAB_XPERMS_NLMSG" in source("security/selinux/ss/avtab.c"),
-"capability_query_compat_only": "arg2 >= 38 && arg2 <= 40" in source("security/commoncap.c"),
-"fscrypt_modern_key_ioctl_header": "FS_IOC_ADD_ENCRYPTION_KEY" in source("include/uapi/linux/fscrypt.h"),
-"epoll_pwait2_source": all("epoll_pwait2" in source(p) for p in ("fs/eventpoll.c","arch/arm64/include/asm/unistd32.h","include/uapi/asm-generic/unistd.h")),
-"close_range_source": all("close_range" in source(p) for p in ("fs/file.c","fs/open.c","arch/arm64/include/asm/unistd32.h","include/uapi/asm-generic/unistd.h")),
-"erofs_configured":enabled("EROFS_FS"),
-"experimental_review_config":{x:enabled(x) for x in ("FUSE_BPF","UCLAMP_TASK","UCLAMP_TASK_GROUP","USERFAULTFD","ANDROID_BINDERFS","A20S_ION_DMA_HEAPS","BPF_EVENTS")},
-"ion_dma_heap_bridge_source":(root/"drivers/dma-buf/a20s-ion-heaps.c").exists(),
 "runtime_tested":False,"android17_boot_verified":False,"note":"Header token presence does not prove syscall or HAL behavior. Missing tokens identify backport candidates, not necessarily boot blockers."}
 Path(sys.argv[2]).write_text(json.dumps(report,indent=2)+"\n")
 print(json.dumps(report,indent=2))

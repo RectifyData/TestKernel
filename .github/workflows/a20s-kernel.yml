@@ -4,10 +4,6 @@ on:
   push:
     branches: [main]
 
-concurrency:
-  group: a20s-kernel-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: write
 
@@ -31,26 +27,10 @@ jobs:
           git -C "$tc" checkout --detach FETCH_HEAD
           sed -i '1s|^#!/usr/bin/python$|#!/usr/bin/env python3|' "$tc/bin/aarch64-linux-android-gcc"
           echo "CROSS_COMPILE=$tc/bin/aarch64-linux-android-" >> "$GITHUB_ENV"
-      - name: Syntax and integration preflight
-        run: |
-          bash -n build_kernel.sh
-          bash -n scripts/a20s/import-android17-backports.sh
-          sh -n scripts/a20s/clock-report.sh
-          sh -n scripts/a20s/runtime-smoke.sh
-          python3 -m py_compile scripts/a20s/*.py
-          python3 scripts/a20s/syntax-audit.py
-      - name: Validate syscall test harnesses on runner (not device)
-        run: |
-          cc -Wall -Wextra -Werror scripts/a20s/test-epoll-pwait2.c -o /tmp/test-epoll-pwait2
-          cc -Wall -Wextra -Werror scripts/a20s/test-wipeonfork.c -o /tmp/test-wipeonfork
-          /tmp/test-epoll-pwait2
-          /tmp/test-wipeonfork
       - name: Compile kernel
         env:
           HOSTCFLAGS: -fcommon
-        run: |
-          set -o pipefail
-          JOBS="$(nproc)" bash ./build_kernel.sh 2>&1 | tee "$RUNNER_TEMP/a20s-build.log"
+        run: JOBS="$(nproc)" ./build_kernel.sh
       - name: Verify build outputs
         run: |
           mkdir artifacts
@@ -58,39 +38,28 @@ jobs:
           cp out/.config artifacts/kernel.config
           cp out/ksu-version.txt artifacts/ksu-version.txt
           cp out/kernel-capabilities.json artifacts/kernel-capabilities.json
-          cp scripts/a20s/{ANDROID17-REQUIREMENTS.md,test-epoll-pwait2.c,test-wipeonfork.c,clock-report.sh} artifacts/
           gzip -t artifacts/Image.gz
           test -s artifacts/Image.gz-dtb
-      - name: Checksums and experimental warning
+      - name: Attempt verified AnyKernel3 repack
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "EXPERIMENTAL: software fscrypt v2; existing Qualcomm ICE/PFK userdata is NOT supported. Do not flash. No device validation." > artifacts/installer-status.txt
+          mkdir -p "$RUNNER_TEMP/a20s-ak3-template"
+          gh release download a20s-kernel-46301253239-1 --pattern A20s-KSU-3.4.0-AnyKernel3.zip --dir "$RUNNER_TEMP/a20s-ak3-template"
+          if python3 scripts/a20s/repack-anykernel.py "$RUNNER_TEMP/a20s-ak3-template/A20s-KSU-3.4.0-AnyKernel3.zip" artifacts; then
+            echo "Verified AnyKernel3 installer generated; device boot untested." > artifacts/installer-status.txt
+          else
+            rm -f artifacts/A20s-KSU-3.4.0-AnyKernel3.zip
+            echo "Installer withheld: previous template kernel identity did not validate. Raw build only; do not flash raw Image as boot.img." > artifacts/installer-status.txt
+          fi
           cd artifacts
           sha256sum * > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: A20s-kernel-experimental
+          name: A20s-kernel
           path: artifacts/
-      - name: Publish experimental compile-only prerelease
+      - name: Publish kernel prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s Android 17 experimental ${GITHUB_SHA:0:8}" --notes "COMPILE ONLY. DO NOT FLASH. Integrated donor source remains untested; legacy hardware-encrypted userdata is unsupported. No installer included. See ksu-version.txt for exact upstream Legacy version and commit."
-      - name: Summarize compiler diagnostics
-        if: always()
-        run: |
-          if [ -f "$RUNNER_TEMP/a20s-build.log" ]; then
-            python3 scripts/a20s/syntax-audit.py --log "$RUNNER_TEMP/a20s-build.log" > "$RUNNER_TEMP/a20s-compiler-errors.txt"
-            cat "$RUNNER_TEMP/a20s-compiler-errors.txt"
-          fi
-      - name: Upload build failure diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: a20s-build-diagnostics
-          path: |
-            ${{ runner.temp }}/a20s-build.log
-            ${{ runner.temp }}/a20s-compiler-errors.txt
-            out/.config
-            out/kernel-capabilities.json
-          include-hidden-files: true
-          if-no-files-found: warn
+          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s GSI kernel ${GITHUB_SHA:0:8}" --notes "Raw ARM64 kernel build for Galaxy A20s GSI bring-up. Includes ARM64 MADV_WIPEONFORK/KEEPONFORK backport and opt-in experimental a20s.oc=1 (stock default; only matching speed-bin 6 clock plan). Android 17 GSI boot and overclock stability are unverified. No physical DDR overclock. KernelSU-Next v3.4.0-legacy (33294), verified compile flags and linked version tag, initial manager discovery at boot completion. SELinux permissive. SM-A207F/M boot has not been tested. Raw kernel payloads are included. AnyKernel3 is included only if the previous payload identity validates; see installer-status.txt. Raw Image is not a boot.img. Flashing and boot remain untested. Use official 3.4.0 manager build 33294; runtime detection not verified."

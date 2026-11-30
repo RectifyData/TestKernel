@@ -10,7 +10,6 @@
 #define _FS_FUSE_I_H
 
 #include <linux/fuse.h>
-#include <linux/android_fuse.h>
 #include <linux/fs.h>
 #include <linux/mount.h>
 #include <linux/wait.h>
@@ -31,12 +30,6 @@
 #include <linux/fslog.h>
 #else
 #define ST_LOG(fmt, ...)
-#endif
-#include <linux/jiffies.h>
-#include <linux/user_namespace.h>
-
-#ifdef CONFIG_FUSE_BPF
-#include <linux/filter.h>
 #endif
 
 /** Max number of pages that can be used in a single read request */
@@ -70,164 +63,10 @@ struct fuse_forget_link {
 	struct fuse_forget_link *next;
 };
 
-struct bpf_prog;
-
-/** FUSE specific dentry data */
-struct fuse_dentry {
-	union {
-		u64 time;
-		struct rcu_head rcu;
-	};
-#ifdef CONFIG_FUSE_BPF
-	spinlock_t backing_lock;
-	struct path backing_path;
-
-	/* Filter selected by the most recent negative lookup. */
-	struct bpf_prog *bpf;
-#endif
-};
-
-static inline struct fuse_dentry *get_fuse_dentry(const struct dentry *entry)
-{
-	return entry->d_fsdata;
-}
-
-#ifdef CONFIG_FUSE_BPF
-static inline void fuse_backing_path_init(struct fuse_dentry *fd)
-{
-	spin_lock_init(&fd->backing_lock);
-}
-
-static inline bool get_fuse_backing_path(const struct dentry *entry,
-					 struct path *path)
-{
-	struct fuse_dentry *fd = get_fuse_dentry(entry);
-	bool found = false;
-
-	*path = (struct path) { };
-	if (!fd)
-		return false;
-
-	spin_lock(&fd->backing_lock);
-	if (fd->backing_path.dentry && fd->backing_path.mnt) {
-		*path = fd->backing_path;
-		path_get(path);
-		found = true;
-	}
-	spin_unlock(&fd->backing_lock);
-	return found;
-}
-
-static inline bool fuse_has_backing_path(const struct dentry *entry)
-{
-	struct fuse_dentry *fd = get_fuse_dentry(entry);
-	bool found = false;
-
-	if (!fd)
-		return false;
-
-	spin_lock(&fd->backing_lock);
-	found = fd->backing_path.dentry && fd->backing_path.mnt;
-	spin_unlock(&fd->backing_lock);
-	return found;
-}
-
-static inline void fuse_put_backing_path(struct path *path)
-{
-	if (WARN_ON_ONCE(!!path->dentry != !!path->mnt)) {
-		if (path->dentry)
-			dput(path->dentry);
-		if (path->mnt)
-			mntput(path->mnt);
-	} else if (path->dentry) {
-		path_put(path);
-	}
-	*path = (struct path) { };
-}
-
-/*
- * Move one owned path reference into the dentry and release the old path.
- * The caller's path is empty on return.
- */
-static inline void fuse_replace_backing_path(struct fuse_dentry *fd,
-					     struct path *new_path)
-{
-	struct path old_path = { };
-
-	if (WARN_ON_ONCE(!!new_path->dentry != !!new_path->mnt)) {
-		fuse_put_backing_path(new_path);
-		return;
-	}
-	if (!fd) {
-		fuse_put_backing_path(new_path);
-		return;
-	}
-
-	spin_lock(&fd->backing_lock);
-	old_path = fd->backing_path;
-	fd->backing_path = *new_path;
-	*new_path = (struct path) { };
-	spin_unlock(&fd->backing_lock);
-
-	fuse_put_backing_path(&old_path);
-}
-
-/*
- * Move one owned BPF program reference into the dentry and release the
- * previous reference outside the dentry lock.
- */
-static inline void fuse_replace_dentry_bpf(struct fuse_dentry *fd,
-					   struct bpf_prog *new_prog)
-{
-	struct bpf_prog *old_prog;
-
-	if (!fd) {
-		if (new_prog)
-			bpf_prog_put(new_prog);
-		return;
-	}
-
-	spin_lock(&fd->backing_lock);
-	old_prog = fd->bpf;
-	fd->bpf = new_prog;
-	spin_unlock(&fd->backing_lock);
-
-	if (old_prog)
-		bpf_prog_put(old_prog);
-}
-
-/* Transfer the dentry's owned program reference to a new owner. */
-static inline struct bpf_prog *
-fuse_take_dentry_bpf(struct fuse_dentry *fd)
-{
-	struct bpf_prog *prog;
-
-	if (!fd)
-		return NULL;
-
-	spin_lock(&fd->backing_lock);
-	prog = fd->bpf;
-	fd->bpf = NULL;
-	spin_unlock(&fd->backing_lock);
-	return prog;
-}
-#endif
-
 /** FUSE inode */
 struct fuse_inode {
 	/** Inode data */
 	struct inode inode;
-
-#ifdef CONFIG_FUSE_BPF
-	/** Backing inode when this object is served from a lower filesystem */
-	struct inode *backing_inode;
-
-	/** Mount containing backing_inode */
-	struct vfsmount *backing_mnt;
-
-	/** Per-inode FUSE request filter */
-	struct bpf_prog *bpf;
-#endif
 
 	/** Unique ID, which identifies the inode between userspace
 	 * and kernel */
@@ -283,8 +122,8 @@ enum {
 	FUSE_I_INIT_RDPLUS,
 	/** An operation changing file size is in progress  */
 	FUSE_I_SIZE_UNSTABLE,
-	/* Bad inode */
-	FUSE_I_BAD,
+	/** Can be filled in by open, to use direct I/O on this file. */
+	FUSE_I_ATTR_FORCE_SYNC,
 };
 
 struct fuse_conn;
@@ -314,14 +153,6 @@ struct fuse_file {
 
 	/** Entry on inode's write_files list */
 	struct list_head write_entry;
-
-#ifdef CONFIG_FUSE_BPF
-	/** Backing file used by FUSE-BPF operations */
-	struct file *backing_file;
-
-	/** Defers release filters away from request completion context */
-	struct work_struct release_work;
-#endif
 
 	/** RB node to be linked on fuse_conn->polled_files */
 	struct rb_node polled_node;
@@ -355,7 +186,7 @@ struct fuse_in {
 	unsigned numargs;
 
 	/** Array of arguments */
-	struct fuse_in_arg args[FUSE_MAX_IN_ARGS];
+	struct fuse_in_arg args[3];
 };
 
 /** One output argument of a request */
@@ -391,7 +222,7 @@ struct fuse_out {
 	unsigned numargs;
 
 	/** Array of arguments */
-	struct fuse_arg args[FUSE_MAX_OUT_ARGS];
+	struct fuse_arg args[2];
 };
 
 /** FUSE page descriptor */
@@ -401,22 +232,19 @@ struct fuse_page_desc {
 };
 
 struct fuse_args {
-	u32 error_in;
-	unsigned force:1;
-
 	struct {
 		struct {
 			uint32_t opcode;
 			uint64_t nodeid;
 		} h;
 		unsigned numargs;
-		struct fuse_in_arg args[FUSE_MAX_IN_ARGS];
+		struct fuse_in_arg args[3];
 
 	} in;
 	struct {
 		unsigned argvar:1;
 		unsigned numargs;
-		struct fuse_arg args[FUSE_MAX_OUT_ARGS];
+		struct fuse_arg args[2];
 		struct file *passthrough_filp;
 	} out;
 };
@@ -442,7 +270,7 @@ struct fuse_io_priv {
 
 #define FUSE_IO_PRIV_SYNC(f) \
 {					\
-	.refcnt = KREF_INIT(1),		\
+	.refcnt = { ATOMIC_INIT(1) },	\
 	.async = 0,			\
 	.file = f,			\
 }
@@ -493,8 +321,6 @@ struct fuse_req {
 
 	/** refcount */
 	atomic_t count;
-
-	bool user_pages;
 
 	/** Unique ID for the interrupt request */
 	u64 intr_unique;
@@ -885,17 +711,6 @@ static inline u64 get_node_id(struct inode *inode)
 	return get_fuse_inode(inode)->nodeid;
 }
 
-static inline void fuse_make_bad(struct inode *inode)
-{
-	remove_inode_hash(inode);
-	set_bit(FUSE_I_BAD, &get_fuse_inode(inode)->state);
-}
-
-static inline bool fuse_is_bad(struct inode *inode)
-{
-	return unlikely(test_bit(FUSE_I_BAD, &get_fuse_inode(inode)->state));
-}
-
 /** Device operations */
 extern const struct file_operations fuse_dev_operations;
 
@@ -914,15 +729,8 @@ struct inode *fuse_iget(struct super_block *sb, u64 nodeid,
 			int generation, struct fuse_attr *attr,
 			u64 attr_valid, u64 attr_version);
 
-#ifdef CONFIG_FUSE_BPF
-struct inode *fuse_iget_backing(struct super_block *sb, u64 nodeid,
-				struct inode *backing_inode,
-				struct vfsmount *backing_mnt);
-#endif
-
 int fuse_lookup_name(struct super_block *sb, u64 nodeid, const struct qstr *name,
-		     struct fuse_entry_out *outarg, struct dentry *entry,
-		     struct inode **inode);
+		     struct fuse_entry_out *outarg, struct inode **inode);
 
 /**
  * Send FORGET command
@@ -949,22 +757,6 @@ int fuse_open_common(struct inode *inode, struct file *file, bool isdir);
 struct fuse_file *fuse_file_alloc(struct fuse_conn *fc);
 struct fuse_file *fuse_file_get(struct fuse_file *ff);
 void fuse_file_free(struct fuse_file *ff);
-#ifdef CONFIG_FUSE_BPF
-static inline bool fuse_file_has_backing(struct file *file)
-{
-	struct fuse_file *ff = file ? file->private_data : NULL;
-
-	return ff && ff->backing_file;
-}
-
-static inline bool fuse_inode_has_backing(struct inode *inode)
-{
-	return inode && READ_ONCE(get_fuse_inode(inode)->backing_inode);
-}
-
-struct bpf_prog *fuse_get_bpf_prog(struct file *file);
-void fuse_file_put_backing(struct fuse_file *ff);
-#endif
 void fuse_finish_open(struct inode *inode, struct file *file);
 
 void fuse_sync_release(struct fuse_file *ff, int flags);
@@ -1011,11 +803,6 @@ void fuse_init_symlink(struct inode *inode);
  */
 void fuse_change_attributes(struct inode *inode, struct fuse_attr *attr,
 			    u64 attr_valid, u64 attr_version);
-#ifdef CONFIG_FUSE_BPF
-void fuse_change_attributes_backing(struct inode *inode,
-				    struct fuse_attr *attr,
-				    u64 attr_valid, u64 attr_version);
-#endif
 
 void fuse_change_attributes_common(struct inode *inode, struct fuse_attr *attr,
 				   u64 attr_valid);
@@ -1098,7 +885,6 @@ void fuse_wait_aborted(struct fuse_conn *fc);
 void fuse_invalidate_attr(struct inode *inode);
 
 void fuse_invalidate_entry_cache(struct dentry *entry);
-void fuse_init_dentry_root(struct dentry *root, struct file *backing_dir);
 
 void fuse_invalidate_atime(struct inode *inode);
 
@@ -1155,88 +941,6 @@ void fuse_set_nowrite(struct inode *inode);
 void fuse_release_nowrite(struct inode *inode);
 
 u64 fuse_get_attr_version(struct fuse_conn *fc);
-
-/*
- * FUSE caches dentries and attributes with separate timeouts.  The
- * expiry time is stored in dentry->d_fsdata and fuse_inode->i_time.
- */
-static inline u64 time_to_jiffies(u64 sec, u32 nsec)
-{
-	if (sec || nsec) {
-		struct timespec64 ts = {
-			sec,
-			min_t(u32, nsec, NSEC_PER_SEC - 1)
-		};
-
-		return get_jiffies_64() + timespec64_to_jiffies(&ts);
-	}
-
-	return 0;
-}
-
-static inline u64 attr_timeout(struct fuse_attr_out *o)
-{
-	return time_to_jiffies(o->attr_valid, o->attr_valid_nsec);
-}
-
-static inline bool update_mtime(unsigned int ivalid,
-				bool trust_local_mtime)
-{
-	if (ivalid & ATTR_MTIME_SET)
-		return true;
-	if (trust_local_mtime)
-		return true;
-	if ((ivalid & ATTR_SIZE) && (ivalid & (ATTR_OPEN | ATTR_FILE)))
-		return false;
-
-	return true;
-}
-
-static inline void iattr_to_fattr(struct iattr *iattr,
-				  struct fuse_setattr_in *arg,
-				  bool trust_local_cmtime)
-{
-	unsigned int ivalid = iattr->ia_valid;
-
-	if (ivalid & ATTR_MODE)
-		arg->valid |= FATTR_MODE, arg->mode = iattr->ia_mode;
-	if (ivalid & ATTR_UID)
-		arg->valid |= FATTR_UID,
-		arg->uid = from_kuid(&init_user_ns, iattr->ia_uid);
-	if (ivalid & ATTR_GID)
-		arg->valid |= FATTR_GID,
-		arg->gid = from_kgid(&init_user_ns, iattr->ia_gid);
-	if (ivalid & ATTR_SIZE)
-		arg->valid |= FATTR_SIZE, arg->size = iattr->ia_size;
-	if (ivalid & ATTR_ATIME) {
-		arg->valid |= FATTR_ATIME;
-		arg->atime = iattr->ia_atime.tv_sec;
-		arg->atimensec = iattr->ia_atime.tv_nsec;
-		if (!(ivalid & ATTR_ATIME_SET))
-			arg->valid |= FATTR_ATIME_NOW;
-	}
-	if ((ivalid & ATTR_MTIME) &&
-	    update_mtime(ivalid, trust_local_cmtime)) {
-		arg->valid |= FATTR_MTIME;
-		arg->mtime = iattr->ia_mtime.tv_sec;
-		arg->mtimensec = iattr->ia_mtime.tv_nsec;
-		if (!(ivalid & ATTR_MTIME_SET) && !trust_local_cmtime)
-			arg->valid |= FATTR_MTIME_NOW;
-	}
-	if ((ivalid & ATTR_CTIME) && trust_local_cmtime) {
-		arg->valid |= FATTR_CTIME;
-		arg->ctime = iattr->ia_ctime.tv_sec;
-		arg->ctimensec = iattr->ia_ctime.tv_nsec;
-	}
-}
-
-void fuse_change_entry_timeout(struct dentry *entry,
-			       struct fuse_entry_out *o);
-u64 entry_attr_timeout(struct fuse_entry_out *o);
-void fuse_fillattr(struct inode *inode, struct fuse_attr *attr,
-		   struct kstat *stat);
-int fuse_parse_dirfile(char *buf, size_t nbytes, struct file *file,
-		       struct dir_context *ctx);
 
 /**
  * File-system tells the kernel to invalidate cache for the given node id.
@@ -1305,482 +1009,6 @@ struct posix_acl;
 struct posix_acl *fuse_get_acl(struct inode *inode, int type);
 int fuse_set_acl(struct inode *inode, struct posix_acl *acl, int type);
 
-#ifdef CONFIG_FUSE_BPF
-struct fuse_err_ret {
-	void *result;
-	bool ret;
-};
-
-int fuse_bpf_prepare_prefilter(struct fuse_bpf_args *args,
-			       struct fuse_bpf_args *backup);
-int fuse_bpf_prepare_backing(struct fuse_bpf_args *args,
-			     const struct fuse_bpf_args *backup);
-int fuse_bpf_prepare_postfilter(struct fuse_bpf_args *args);
-int fuse_bpf_restore_outputs(struct fuse_bpf_args *args,
-			     const struct fuse_bpf_args *backup);
-int fuse_bpf_run_filter(struct bpf_prog *prog, struct fuse_bpf_args *args);
-struct bpf_prog *fuse_bpf_get_prog(struct fuse_conn *fc,
-				   struct fuse_inode *fi);
-ssize_t fuse_bpf_simple_request(struct fuse_conn *fc,
-				struct fuse_bpf_args *args);
-
-struct fuse_getattr_io {
-	struct fuse_getattr_in in;
-	struct fuse_attr_out out;
-};
-
-int fuse_getattr_initialize(struct fuse_bpf_args *args,
-			    struct fuse_getattr_io *io,
-			    struct inode *inode, const struct path *path,
-			    struct kstat *stat, u32 request_mask,
-			    unsigned int flags, u64 attr_version);
-int fuse_getattr_backing(struct fuse_bpf_args *args,
-			 struct inode *inode, const struct path *path,
-			 struct kstat *stat, u32 request_mask,
-			 unsigned int flags, u64 attr_version);
-void *fuse_getattr_finalize(struct fuse_bpf_args *args,
-			    struct inode *inode, const struct path *path,
-			    struct kstat *stat, u32 request_mask,
-			    unsigned int flags, u64 attr_version);
-
-struct fuse_setattr_io {
-	struct fuse_setattr_in in;
-	struct fuse_attr_out out;
-	u32 allowed_valid;
-	unsigned int passthrough_valid;
-	u64 attr_version;
-};
-
-int fuse_setattr_initialize(struct fuse_bpf_args *args,
-			    struct fuse_setattr_io *io,
-			    struct dentry *dentry, struct iattr *attr,
-			    struct file *file);
-int fuse_setattr_backing(struct fuse_bpf_args *args,
-			 struct dentry *dentry, struct iattr *attr,
-			 struct file *file);
-void *fuse_setattr_finalize(struct fuse_bpf_args *args,
-			    struct dentry *dentry, struct iattr *attr,
-			    struct file *file);
-
-struct fuse_access_io {
-	struct fuse_access_in in;
-};
-
-int fuse_access_initialize(struct fuse_bpf_args *args,
-			   struct fuse_access_io *io,
-			   struct inode *inode, int mask);
-int fuse_access_backing(struct fuse_bpf_args *args,
-			struct inode *inode, int mask);
-void *fuse_access_finalize(struct fuse_bpf_args *args,
-			   struct inode *inode, int mask);
-
-struct fuse_statfs_io {
-	struct fuse_statfs_out out;
-};
-
-int fuse_statfs_initialize(struct fuse_bpf_args *args,
-			   struct fuse_statfs_io *io,
-			   struct dentry *dentry, struct kstatfs *buf);
-int fuse_statfs_backing(struct fuse_bpf_args *args,
-			struct dentry *dentry, struct kstatfs *buf);
-void *fuse_statfs_finalize(struct fuse_bpf_args *args,
-			   struct dentry *dentry, struct kstatfs *buf);
-
-struct fuse_lookup_io {
-	struct fuse_entry_out entry;
-	struct fuse_entry_bpf bpf;
-	char name[FUSE_NAME_MAX + 1];
-};
-
-int fuse_lookup_initialize(struct fuse_bpf_args *args,
-			   struct fuse_lookup_io *io,
-			   struct inode *dir, struct dentry *entry,
-			   unsigned int flags);
-int fuse_lookup_backing(struct fuse_bpf_args *args, struct inode *dir,
-			struct dentry *entry, unsigned int flags);
-void *fuse_lookup_finalize(struct fuse_bpf_args *args,
-			   struct inode *dir, struct dentry *entry,
-			   unsigned int flags);
-int fuse_handle_backing(struct fuse_entry_bpf *entry,
-			struct inode **backing_inode,
-			struct path *backing_path);
-int fuse_handle_bpf_prog(struct fuse_entry_bpf *entry,
-			 struct inode *parent, struct bpf_prog **prog);
-int fuse_bpf_capture_entry_files(struct fuse_entry_bpf *entry);
-int fuse_bpf_capture_lookup_files(struct fuse_bpf_args *args);
-int fuse_revalidate_backing(struct dentry *entry, unsigned int flags);
-
-struct fuse_open_io {
-	struct fuse_open_in in;
-	struct fuse_open_out out;
-};
-
-int fuse_open_initialize(struct fuse_bpf_args *args,
-			 struct fuse_open_io *io,
-			 struct inode *inode, struct file *file,
-			 bool isdir);
-int fuse_open_backing(struct fuse_bpf_args *args,
-		      struct inode *inode, struct file *file,
-		      bool isdir);
-void *fuse_open_finalize(struct fuse_bpf_args *args,
-			 struct inode *inode, struct file *file,
-			 bool isdir);
-
-int fuse_flush_initialize(struct fuse_bpf_args *args,
-			  struct fuse_flush_in *in,
-			  struct file *file, fl_owner_t id);
-int fuse_flush_backing(struct fuse_bpf_args *args,
-		       struct file *file, fl_owner_t id);
-void *fuse_flush_finalize(struct fuse_bpf_args *args,
-			  struct file *file, fl_owner_t id);
-
-int fuse_fsync_initialize(struct fuse_bpf_args *args,
-			  struct fuse_fsync_in *in,
-			  struct file *file, loff_t start, loff_t end,
-			  int datasync, bool isdir);
-int fuse_fsync_backing(struct fuse_bpf_args *args,
-		       struct file *file, loff_t start, loff_t end,
-		       int datasync, bool isdir);
-void *fuse_fsync_finalize(struct fuse_bpf_args *args,
-			  struct file *file, loff_t start, loff_t end,
-			  int datasync, bool isdir);
-
-struct fuse_lseek_io {
-	struct fuse_lseek_in in;
-	struct fuse_lseek_out out;
-	loff_t original_pos;
-	loff_t actual_ret;
-	bool executed;
-};
-
-int fuse_lseek_initialize(struct fuse_bpf_args *args,
-			  struct fuse_lseek_io *io,
-			  struct file *file, loff_t offset, int whence);
-int fuse_lseek_backing(struct fuse_bpf_args *args,
-		       struct file *file, loff_t offset, int whence);
-void *fuse_lseek_finalize(struct fuse_bpf_args *args,
-			  struct file *file, loff_t offset, int whence);
-
-struct fuse_copy_file_range_io {
-	struct fuse_copy_file_range_in in;
-	struct fuse_write_out out;
-	loff_t original_pos_in;
-	loff_t original_pos_out;
-	size_t original_len;
-	ssize_t actual_ret;
-	bool executed;
-};
-
-int fuse_copy_file_range_initialize(
-		struct fuse_bpf_args *args,
-		struct fuse_copy_file_range_io *io,
-		struct file *file_in, loff_t pos_in,
-		struct file *file_out, loff_t pos_out,
-		size_t len, unsigned int flags);
-int fuse_copy_file_range_backing(
-		struct fuse_bpf_args *args,
-		struct file *file_in, loff_t pos_in,
-		struct file *file_out, loff_t pos_out,
-		size_t len, unsigned int flags);
-void *fuse_copy_file_range_finalize(
-		struct fuse_bpf_args *args,
-		struct file *file_in, loff_t pos_in,
-		struct file *file_out, loff_t pos_out,
-		size_t len, unsigned int flags);
-
-int fuse_backing_mmap(struct file *file, struct vm_area_struct *vma);
-
-struct fuse_bpf_rw_out {
-	s64 ret;
-};
-
-struct fuse_file_read_iter_io {
-	struct fuse_read_in in;
-	struct fuse_bpf_rw_out out;
-	loff_t original_pos;
-	size_t original_count;
-	ssize_t actual_ret;
-	bool executed;
-};
-
-int fuse_file_read_iter_initialize(struct fuse_bpf_args *args,
-				   struct fuse_file_read_iter_io *io,
-				   struct kiocb *iocb,
-				   struct iov_iter *to);
-int fuse_file_read_iter_backing(struct fuse_bpf_args *args,
-				struct kiocb *iocb,
-				struct iov_iter *to);
-void *fuse_file_read_iter_finalize(struct fuse_bpf_args *args,
-				   struct kiocb *iocb,
-				   struct iov_iter *to);
-
-struct fuse_file_write_iter_io {
-	struct fuse_write_in in;
-	struct fuse_bpf_rw_out out;
-	loff_t original_pos;
-	size_t original_count;
-	ssize_t actual_ret;
-	bool executed;
-};
-
-int fuse_file_write_iter_initialize(struct fuse_bpf_args *args,
-				    struct fuse_file_write_iter_io *io,
-				    struct kiocb *iocb,
-				    struct iov_iter *from);
-int fuse_file_write_iter_backing(struct fuse_bpf_args *args,
-				 struct kiocb *iocb,
-				 struct iov_iter *from);
-void *fuse_file_write_iter_finalize(struct fuse_bpf_args *args,
-				    struct kiocb *iocb,
-				    struct iov_iter *from);
-
-int fuse_file_fallocate_initialize(struct fuse_bpf_args *args,
-				   struct fuse_fallocate_in *in,
-				   struct file *file, int mode,
-				   loff_t offset, loff_t length);
-int fuse_file_fallocate_backing(struct fuse_bpf_args *args,
-				struct file *file, int mode,
-				loff_t offset, loff_t length);
-void *fuse_file_fallocate_finalize(struct fuse_bpf_args *args,
-				   struct file *file, int mode,
-				   loff_t offset, loff_t length);
-
-int fuse_release_initialize(struct fuse_bpf_args *args,
-			    struct fuse_release_in *in,
-			    struct inode *inode, struct fuse_file *ff);
-int fuse_release_backing(struct fuse_bpf_args *args,
-			 struct inode *inode, struct fuse_file *ff);
-void *fuse_release_finalize(struct fuse_bpf_args *args,
-			    struct inode *inode, struct fuse_file *ff);
-
-/*
- * Run an operation through its FUSE-BPF prefilter, optional userspace
- * filter, backing implementation, and optional postfilter.
- */
-#define fuse_bpf_backing(inode_arg, io, initialize, backing, finalize, \
-			 args...) \
-({ \
-	struct inode *__fuse_bpf_inode = (inode_arg); \
-	struct fuse_inode *__fuse_bpf_fi = \
-		get_fuse_inode(__fuse_bpf_inode); \
-	struct fuse_conn *__fuse_bpf_fc = \
-		get_fuse_conn(__fuse_bpf_inode); \
-	struct fuse_err_ret __fuse_bpf_fer = { }; \
-	struct fuse_bpf_args __fuse_bpf_args = { }; \
-	struct fuse_bpf_args __fuse_bpf_backup = { }; \
-	struct bpf_prog *__fuse_bpf_prog = NULL; \
-	io __fuse_bpf_io = { }; \
-	bool __fuse_bpf_initialized = false; \
-	bool __fuse_bpf_prefilter_user = false; \
-	bool __fuse_bpf_locked; \
-	int __fuse_bpf_ext_flags; \
-	int __fuse_bpf_ret; \
-	ssize_t __fuse_bpf_res; \
-	void *__fuse_bpf_final; \
-	\
-	do { \
-		if (!__fuse_bpf_fi || !__fuse_bpf_fi->backing_inode) \
-			break; \
-		__fuse_bpf_prog = fuse_bpf_get_prog(__fuse_bpf_fc, \
-						   __fuse_bpf_fi); \
-		\
-		__fuse_bpf_ret = initialize(&__fuse_bpf_args, \
-					    &__fuse_bpf_io, args); \
-		if (__fuse_bpf_ret) { \
-			__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_ret); \
-			__fuse_bpf_fer.ret = true; \
-			break; \
-		} \
-		__fuse_bpf_initialized = true; \
-		\
-		__fuse_bpf_ret = fuse_bpf_prepare_prefilter( \
-			&__fuse_bpf_args, &__fuse_bpf_backup); \
-		if (__fuse_bpf_ret) { \
-			__fuse_bpf_args.error_in = __fuse_bpf_ret; \
-			__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_ret); \
-			__fuse_bpf_fer.ret = true; \
-			break; \
-		} \
-		\
-		__fuse_bpf_ext_flags = __fuse_bpf_prog ? \
-			fuse_bpf_run_filter(__fuse_bpf_prog, \
-					    &__fuse_bpf_args) : \
-			FUSE_BPF_BACKING; \
-		if (__fuse_bpf_ext_flags < 0) { \
-			__fuse_bpf_fer.result = \
-				ERR_PTR(__fuse_bpf_ext_flags); \
-			__fuse_bpf_args.error_in = \
-				__fuse_bpf_ext_flags; \
-			__fuse_bpf_fer.ret = true; \
-			break; \
-		} \
-		if ((__fuse_bpf_ext_flags & FUSE_BPF_POST_FILTER) && \
-		    !(__fuse_bpf_ext_flags & FUSE_BPF_BACKING)) { \
-			__fuse_bpf_ret = -EINVAL; \
-			__fuse_bpf_args.error_in = __fuse_bpf_ret; \
-			__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_ret); \
-			__fuse_bpf_fer.ret = true; \
-			break; \
-		} \
-		/* SETATTR must mutate the lower inode exactly once. */ \
-		if (__fuse_bpf_backup.opcode == FUSE_SETATTR && \
-		    (!(__fuse_bpf_ext_flags & FUSE_BPF_BACKING) || \
-		     (__fuse_bpf_ext_flags & FUSE_BPF_POST_FILTER))) { \
-			__fuse_bpf_ret = -EOPNOTSUPP; \
-			__fuse_bpf_args.error_in = __fuse_bpf_ret; \
-			__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_ret); \
-			__fuse_bpf_fer.ret = true; \
-			break; \
-		} \
-		/* Stateful lower-handle operations must execute once. */ \
-		if ((__fuse_bpf_backup.opcode == FUSE_LSEEK || \
-		     __fuse_bpf_backup.opcode == FUSE_FALLOCATE || \
-		     __fuse_bpf_backup.opcode == FUSE_COPY_FILE_RANGE) && \
-		    (!(__fuse_bpf_ext_flags & FUSE_BPF_BACKING) || \
-		     (__fuse_bpf_ext_flags & FUSE_BPF_POST_FILTER))) { \
-			__fuse_bpf_ret = -EOPNOTSUPP; \
-			__fuse_bpf_args.error_in = __fuse_bpf_ret; \
-			__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_ret); \
-			__fuse_bpf_fer.ret = true; \
-			break; \
-		} \
-		/* Dual daemon/lower OPEN ownership is not supported yet. */ \
-		if ((__fuse_bpf_backup.opcode == FUSE_OPEN || \
-		     __fuse_bpf_backup.opcode == FUSE_OPENDIR) && \
-		    (__fuse_bpf_ext_flags & FUSE_BPF_USER_FILTER)) { \
-			__fuse_bpf_ret = -EOPNOTSUPP; \
-			__fuse_bpf_args.error_in = __fuse_bpf_ret; \
-			__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_ret); \
-			__fuse_bpf_fer.ret = true; \
-			break; \
-		} \
-		\
-		if (__fuse_bpf_ext_flags & FUSE_BPF_USER_FILTER) { \
-			__fuse_bpf_prefilter_user = true; \
-			if (!__fuse_bpf_args.nodeid) { \
-				__fuse_bpf_ret = -EOPNOTSUPP; \
-				__fuse_bpf_args.error_in = \
-					__fuse_bpf_ret; \
-				__fuse_bpf_fer.result = \
-					ERR_PTR(__fuse_bpf_ret); \
-				__fuse_bpf_fer.ret = true; \
-				break; \
-			} \
-			__fuse_bpf_locked = \
-				fuse_lock_inode(__fuse_bpf_inode); \
-			__fuse_bpf_res = fuse_bpf_simple_request( \
-				__fuse_bpf_fc, &__fuse_bpf_args); \
-			fuse_unlock_inode(__fuse_bpf_inode, \
-					  __fuse_bpf_locked); \
-			if (__fuse_bpf_res < 0) { \
-				__fuse_bpf_fer.result = \
-					ERR_PTR(__fuse_bpf_res); \
-				__fuse_bpf_args.error_in = __fuse_bpf_res; \
-				__fuse_bpf_fer.ret = true; \
-				break; \
-			} \
-		} \
-		\
-		if (!(__fuse_bpf_ext_flags & FUSE_BPF_BACKING)) \
-			break; \
-		\
-		__fuse_bpf_ret = fuse_bpf_prepare_backing( \
-			&__fuse_bpf_args, &__fuse_bpf_backup); \
-		if (__fuse_bpf_ret) { \
-			__fuse_bpf_args.error_in = __fuse_bpf_ret; \
-			__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_ret); \
-			__fuse_bpf_fer.ret = true; \
-			break; \
-		} \
-		\
-		__fuse_bpf_fer.result = \
-			ERR_PTR(backing(&__fuse_bpf_args, args)); \
-		__fuse_bpf_fer.ret = true; \
-		if (IS_ERR(__fuse_bpf_fer.result)) \
-			__fuse_bpf_args.error_in = \
-				PTR_ERR(__fuse_bpf_fer.result); \
-		if (!(__fuse_bpf_ext_flags & FUSE_BPF_POST_FILTER)) \
-			break; \
-		\
-		__fuse_bpf_ret = \
-			fuse_bpf_prepare_postfilter(&__fuse_bpf_args); \
-		if (__fuse_bpf_ret) { \
-			__fuse_bpf_args.error_in = __fuse_bpf_ret; \
-			__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_ret); \
-			break; \
-		} \
-		\
-		__fuse_bpf_ext_flags = fuse_bpf_run_filter( \
-			__fuse_bpf_prog, &__fuse_bpf_args); \
-		if (__fuse_bpf_ext_flags < 0) { \
-			__fuse_bpf_fer.result = \
-				ERR_PTR(__fuse_bpf_ext_flags); \
-			__fuse_bpf_args.error_in = \
-				__fuse_bpf_ext_flags; \
-			break; \
-		} \
-		if ((__fuse_bpf_backup.opcode == FUSE_OPEN || \
-		     __fuse_bpf_backup.opcode == FUSE_OPENDIR) && \
-		    (__fuse_bpf_ext_flags & FUSE_BPF_USER_FILTER)) { \
-			__fuse_bpf_ret = -EOPNOTSUPP; \
-			__fuse_bpf_args.error_in = __fuse_bpf_ret; \
-			__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_ret); \
-			break; \
-		} \
-		if (__fuse_bpf_backup.opcode == FUSE_LOOKUP && \
-		    !__fuse_bpf_prefilter_user && \
-		    !(__fuse_bpf_ext_flags & FUSE_BPF_USER_FILTER)) { \
-			__fuse_bpf_ret = fuse_bpf_capture_lookup_files( \
-				&__fuse_bpf_args); \
-			if (__fuse_bpf_ret) { \
-				__fuse_bpf_args.error_in = __fuse_bpf_ret; \
-				__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_ret); \
-				break; \
-			} \
-		} \
-		if (!(__fuse_bpf_ext_flags & FUSE_BPF_USER_FILTER)) \
-			break; \
-		if (!__fuse_bpf_args.nodeid) { \
-			__fuse_bpf_ret = -EOPNOTSUPP; \
-			__fuse_bpf_args.error_in = __fuse_bpf_ret; \
-			__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_ret); \
-			break; \
-		} \
-		\
-		__fuse_bpf_ret = fuse_bpf_restore_outputs( \
-			&__fuse_bpf_args, &__fuse_bpf_backup); \
-		if (__fuse_bpf_ret) { \
-			__fuse_bpf_args.error_in = __fuse_bpf_ret; \
-			__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_ret); \
-			break; \
-		} \
-		__fuse_bpf_locked = fuse_lock_inode(__fuse_bpf_inode); \
-		__fuse_bpf_res = fuse_bpf_simple_request( \
-			__fuse_bpf_fc, &__fuse_bpf_args); \
-		fuse_unlock_inode(__fuse_bpf_inode, \
-				  __fuse_bpf_locked); \
-		if (__fuse_bpf_res < 0) { \
-			__fuse_bpf_fer.result = ERR_PTR(__fuse_bpf_res); \
-			__fuse_bpf_args.error_in = __fuse_bpf_res; \
-		} else { \
-			__fuse_bpf_fer.result = NULL; \
-			__fuse_bpf_args.error_in = 0; \
-		} \
-	} while (false); \
-	\
-	if (__fuse_bpf_initialized && __fuse_bpf_fer.ret) { \
-		__fuse_bpf_final = finalize(&__fuse_bpf_args, args); \
-		if (__fuse_bpf_final) \
-			__fuse_bpf_fer.result = __fuse_bpf_final; \
-	} \
-	if (__fuse_bpf_prog) \
-		bpf_prog_put(__fuse_bpf_prog); \
-	__fuse_bpf_fer; \
-})
-#endif /* CONFIG_FUSE_BPF */
-
-
-/* Preserve Samsung freezer-aware wait and logging helpers. */
 #ifdef CONFIG_FREEZER
 static inline void fuse_freezer_do_not_count(void)
 {

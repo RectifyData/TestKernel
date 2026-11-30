@@ -71,25 +71,7 @@ struct fuse_mount_data {
 	unsigned allow_other:1;
 	unsigned max_read;
 	unsigned blksize;
-	struct bpf_prog *root_bpf;
-	struct file *root_dir;
 };
-
-static void fuse_mount_data_cleanup(struct fuse_mount_data *d)
-{
-#ifdef CONFIG_FUSE_BPF
-	if (d->root_dir) {
-		fput(d->root_dir);
-		d->root_dir = NULL;
-	}
-	if (d->root_bpf) {
-		bpf_prog_put(d->root_bpf);
-		d->root_bpf = NULL;
-	}
-#else
-	(void)d;
-#endif
-}
 
 struct fuse_forget_link *fuse_alloc_forget(void)
 {
@@ -107,11 +89,6 @@ static struct inode *fuse_alloc_inode(struct super_block *sb)
 
 	fi = get_fuse_inode(inode);
 	fi->i_time = 0;
-#ifdef CONFIG_FUSE_BPF
-	fi->backing_inode = NULL;
-	fi->backing_mnt = NULL;
-	fi->bpf = NULL;
-#endif
 	fi->nodeid = 0;
 	fi->nlookup = 0;
 	fi->attr_version = 0;
@@ -143,21 +120,6 @@ static void fuse_destroy_inode(struct inode *inode)
 	struct fuse_inode *fi = get_fuse_inode(inode);
 	BUG_ON(!list_empty(&fi->write_files));
 	BUG_ON(!list_empty(&fi->queued_writes));
-#ifdef CONFIG_FUSE_BPF
-	/*
-	 * Keep backing identity and the filter alive until the inode can no
-	 * longer be reached.  In particular, eviction is too early because
-	 * open files and RCU readers can still use the embedded fuse_inode.
-	 */
-	if (fi->bpf)
-		bpf_prog_put(fi->bpf);
-	fi->bpf = NULL;
-	iput(fi->backing_inode);
-	fi->backing_inode = NULL;
-	if (fi->backing_mnt)
-		mntput(fi->backing_mnt);
-	fi->backing_mnt = NULL;
-#endif
 	mutex_destroy(&fi->mutex);
 	kfree(fi->forget);
 	call_rcu(&inode->i_rcu, fuse_i_callback);
@@ -170,17 +132,8 @@ static void fuse_evict_inode(struct inode *inode)
 	if (inode->i_sb->s_flags & MS_ACTIVE) {
 		struct fuse_conn *fc = get_fuse_conn(inode);
 		struct fuse_inode *fi = get_fuse_inode(inode);
-
-		/*
-		 * Backing-only FUSE-BPF inodes have no userspace lookup
-		 * reference: nodeid and nlookup both remain zero. Do not
-		 * manufacture a FORGET for an object the daemon never tracked.
-		 */
-		if (fi->nlookup) {
-			fuse_queue_forget(fc, fi->forget, fi->nodeid,
-					  fi->nlookup);
-			fi->forget = NULL;
-		}
+		fuse_queue_forget(fc, fi->forget, fi->nodeid, fi->nlookup);
+		fi->forget = NULL;
 	}
 }
 
@@ -301,55 +254,6 @@ void fuse_change_attributes(struct inode *inode, struct fuse_attr *attr,
 	}
 }
 
-#ifdef CONFIG_FUSE_BPF
-void fuse_change_attributes_backing(struct inode *inode,
-				    struct fuse_attr *attr,
-				    u64 attr_valid, u64 attr_version)
-{
-	struct fuse_conn *fc = get_fuse_conn(inode);
-	struct fuse_inode *fi = get_fuse_inode(inode);
-	loff_t oldsize;
-	struct timespec old_mtime;
-	bool inval = false;
-
-	spin_lock(&fc->lock);
-	if ((attr_version != 0 && fi->attr_version > attr_version) ||
-	    test_bit(FUSE_I_SIZE_UNSTABLE, &fi->state)) {
-		spin_unlock(&fc->lock);
-		return;
-	}
-
-	old_mtime = inode->i_mtime;
-	fuse_change_attributes_common(inode, attr, attr_valid);
-	oldsize = inode->i_size;
-	i_size_write(inode, attr->size);
-	if (S_ISREG(inode->i_mode)) {
-		inode->i_mtime.tv_sec = attr->mtime;
-		inode->i_mtime.tv_nsec = attr->mtimensec;
-		inode->i_ctime.tv_sec = attr->ctime;
-		inode->i_ctime.tv_nsec = attr->ctimensec;
-	}
-	spin_unlock(&fc->lock);
-
-	if (!S_ISREG(inode->i_mode))
-		return;
-	if (oldsize != attr->size) {
-		truncate_pagecache(inode, attr->size);
-		inval = true;
-	} else if (fc->auto_inval_data) {
-		struct timespec new_mtime = {
-			.tv_sec = attr->mtime,
-			.tv_nsec = attr->mtimensec,
-		};
-
-		if (!timespec_equal(&old_mtime, &new_mtime))
-			inval = true;
-	}
-	if (inval)
-		invalidate_inode_pages2(inode->i_mapping);
-}
-#endif
-
 static void fuse_init_inode(struct inode *inode, struct fuse_attr *attr)
 {
 	inode->i_mode = attr->mode & S_IFMT;
@@ -383,123 +287,12 @@ int fuse_inode_eq(struct inode *inode, void *_nodeidp)
 		return 0;
 }
 
-#ifdef CONFIG_FUSE_BPF
-static int fuse_inode_non_backing_eq(struct inode *inode, void *_nodeidp)
-{
-	struct fuse_inode *fi = get_fuse_inode(inode);
-
-	return fuse_inode_eq(inode, _nodeidp) && !fi->backing_inode &&
-		!fi->backing_mnt;
-}
-#endif
-
 static int fuse_inode_set(struct inode *inode, void *_nodeidp)
 {
 	u64 nodeid = *(u64 *) _nodeidp;
 	get_fuse_inode(inode)->nodeid = nodeid;
 	return 0;
 }
-
-#ifdef CONFIG_FUSE_BPF
-struct fuse_backing_inode_identifier {
-	u64 nodeid;
-	struct inode *backing_inode;
-	struct vfsmount *backing_mnt;
-};
-
-static int fuse_inode_backing_eq(struct inode *inode, void *_identifier)
-{
-	struct fuse_backing_inode_identifier *identifier = _identifier;
-	struct fuse_inode *fi = get_fuse_inode(inode);
-
-	return fi->nodeid == identifier->nodeid &&
-		fi->backing_inode == identifier->backing_inode &&
-		fi->backing_mnt == identifier->backing_mnt;
-}
-
-static int fuse_inode_backing_set(struct inode *inode, void *_identifier)
-{
-	struct fuse_backing_inode_identifier *identifier = _identifier;
-	struct fuse_inode *fi = get_fuse_inode(inode);
-
-	fi->nodeid = identifier->nodeid;
-	fi->backing_inode = identifier->backing_inode;
-	ihold(fi->backing_inode);
-	fi->backing_mnt = mntget(identifier->backing_mnt);
-	return 0;
-}
-
-static void fuse_fill_attr_from_inode(struct fuse_attr *attr,
-				      const struct inode *inode)
-{
-	memset(attr, 0, sizeof(*attr));
-	attr->ino = inode->i_ino;
-	attr->size = i_size_read(inode);
-	attr->blocks = inode->i_blocks;
-	attr->atime = inode->i_atime.tv_sec;
-	attr->mtime = inode->i_mtime.tv_sec;
-	attr->ctime = inode->i_ctime.tv_sec;
-	attr->atimensec = inode->i_atime.tv_nsec;
-	attr->mtimensec = inode->i_mtime.tv_nsec;
-	attr->ctimensec = inode->i_ctime.tv_nsec;
-	attr->mode = inode->i_mode;
-	attr->nlink = inode->i_nlink;
-	attr->uid = from_kuid(&init_user_ns, inode->i_uid);
-	attr->gid = from_kgid(&init_user_ns, inode->i_gid);
-	attr->rdev = new_encode_dev(inode->i_rdev);
-	attr->blksize = 1U << inode->i_blkbits;
-}
-
-struct inode *fuse_iget_backing(struct super_block *sb, u64 nodeid,
-				struct inode *backing_inode,
-				struct vfsmount *backing_mnt)
-{
-	struct fuse_backing_inode_identifier identifier = {
-		.nodeid = nodeid,
-		.backing_inode = backing_inode,
-		.backing_mnt = backing_mnt,
-	};
-	struct fuse_conn *fc = get_fuse_conn_super(sb);
-	struct fuse_inode *fi;
-	struct fuse_attr attr;
-	struct inode *inode;
-	unsigned long hash;
-
-	if (!backing_inode || !backing_mnt)
-		return NULL;
-
-	hash = nodeid ? (unsigned long)nodeid :
-		(unsigned long)backing_inode ^ (unsigned long)backing_mnt;
-	fuse_fill_attr_from_inode(&attr, backing_inode);
-
- retry:
-	inode = iget5_locked(sb, hash, fuse_inode_backing_eq,
-			     fuse_inode_backing_set, &identifier);
-	if (!inode)
-		return NULL;
-
-	if (inode->i_state & I_NEW) {
-		inode->i_flags |= S_NOATIME;
-		if (!fc->writeback_cache || !S_ISREG(attr.mode))
-			inode->i_flags |= S_NOCMTIME;
-		fuse_init_inode(inode, &attr);
-		unlock_new_inode(inode);
-	} else if ((inode->i_mode ^ attr.mode) & S_IFMT) {
-		fuse_make_bad(inode);
-		iput(inode);
-		goto retry;
-	}
-
-	fi = get_fuse_inode(inode);
-	if (nodeid) {
-		spin_lock(&fc->lock);
-		fi->nlookup++;
-		spin_unlock(&fc->lock);
-	}
-	fuse_change_attributes(inode, &attr, 0, 0);
-	return inode;
-}
-#endif
 
 struct inode *fuse_iget(struct super_block *sb, u64 nodeid,
 			int generation, struct fuse_attr *attr,
@@ -510,13 +303,7 @@ struct inode *fuse_iget(struct super_block *sb, u64 nodeid,
 	struct fuse_conn *fc = get_fuse_conn_super(sb);
 
  retry:
-#ifdef CONFIG_FUSE_BPF
-	inode = iget5_locked(sb, nodeid, fuse_inode_non_backing_eq,
-			     fuse_inode_set, &nodeid);
-#else
-	inode = iget5_locked(sb, nodeid, fuse_inode_eq, fuse_inode_set,
-			     &nodeid);
-#endif
+	inode = iget5_locked(sb, nodeid, fuse_inode_eq, fuse_inode_set, &nodeid);
 	if (!inode)
 		return NULL;
 
@@ -642,11 +429,6 @@ static int fuse_statfs(struct dentry *dentry, struct kstatfs *buf)
 {
 	struct super_block *sb = dentry->d_sb;
 	struct fuse_conn *fc = get_fuse_conn_super(sb);
-#ifdef CONFIG_FUSE_BPF
-	struct inode *inode = d_inode(dentry);
-	struct fuse_inode *fi = get_fuse_inode(inode);
-	struct fuse_err_ret fer;
-#endif
 	FUSE_ARGS(args);
 	struct fuse_statfs_out outarg;
 	int err;
@@ -655,19 +437,6 @@ static int fuse_statfs(struct dentry *dentry, struct kstatfs *buf)
 		buf->f_type = FUSE_SUPER_MAGIC;
 		return 0;
 	}
-
-#ifdef CONFIG_FUSE_BPF
-	if (fi->backing_inode) {
-		fer = fuse_bpf_backing(inode, struct fuse_statfs_io,
-				       fuse_statfs_initialize,
-				       fuse_statfs_backing,
-				       fuse_statfs_finalize, dentry, buf);
-		if (fer.ret)
-			return PTR_ERR_OR_ZERO(fer.result);
-		if (!get_node_id(inode))
-			return -EOPNOTSUPP;
-	}
-#endif
 
 	memset(&outarg, 0, sizeof(outarg));
 	args.in.numargs = 0;
@@ -691,10 +460,6 @@ enum {
 	OPT_ALLOW_OTHER,
 	OPT_MAX_READ,
 	OPT_BLKSIZE,
-#ifdef CONFIG_FUSE_BPF
-	OPT_ROOT_BPF,
-	OPT_ROOT_DIR,
-#endif
 	OPT_ERR
 };
 
@@ -707,10 +472,6 @@ static const match_table_t tokens = {
 	{OPT_ALLOW_OTHER,		"allow_other"},
 	{OPT_MAX_READ,			"max_read=%u"},
 	{OPT_BLKSIZE,			"blksize=%u"},
-#ifdef CONFIG_FUSE_BPF
-	{OPT_ROOT_BPF,			"root_bpf=%u"},
-	{OPT_ROOT_DIR,			"root_dir=%u"},
-#endif
 	{OPT_ERR,			NULL}
 };
 
@@ -795,33 +556,6 @@ static int parse_fuse_opt(char *opt, struct fuse_mount_data *d, int is_bdev)
 				return 0;
 			d->blksize = value;
 			break;
-
-#ifdef CONFIG_FUSE_BPF
-		case OPT_ROOT_BPF:
-			if (d->root_bpf || match_int(&args[0], &value) ||
-			    value < 0)
-				return 0;
-			d->root_bpf = fuse_get_bpf_prog(fget(value));
-			if (IS_ERR(d->root_bpf)) {
-				d->root_bpf = NULL;
-				return 0;
-			}
-			break;
-
-		case OPT_ROOT_DIR:
-			if (d->root_dir || match_int(&args[0], &value) ||
-			    value < 0)
-				return 0;
-			d->root_dir = fget(value);
-			if (!d->root_dir)
-				return 0;
-			if (!S_ISDIR(file_inode(d->root_dir)->i_mode)) {
-				fput(d->root_dir);
-				d->root_dir = NULL;
-				return 0;
-			}
-			break;
-#endif
 
 		default:
 			return 0;
@@ -915,38 +649,15 @@ struct fuse_conn *fuse_conn_get(struct fuse_conn *fc)
 }
 EXPORT_SYMBOL_GPL(fuse_conn_get);
 
-static struct inode *fuse_get_root_inode(struct super_block *sb,
-					 unsigned mode,
-					 struct bpf_prog *root_bpf,
-					 struct file *root_dir)
+static struct inode *fuse_get_root_inode(struct super_block *sb, unsigned mode)
 {
 	struct fuse_attr attr;
-	struct inode *inode;
-
 	memset(&attr, 0, sizeof(attr));
+
 	attr.mode = mode;
 	attr.ino = FUSE_ROOT_ID;
 	attr.nlink = 1;
-	inode = fuse_iget(sb, 1, 0, &attr, 0, 0);
-	if (!inode)
-		return NULL;
-
-#ifdef CONFIG_FUSE_BPF
-	get_fuse_inode(inode)->bpf = root_bpf;
-	if (root_bpf)
-		bpf_prog_inc(root_bpf);
-
-	if (root_dir) {
-		get_fuse_inode(inode)->backing_inode = file_inode(root_dir);
-		ihold(file_inode(root_dir));
-		get_fuse_inode(inode)->backing_mnt =
-			mntget(root_dir->f_path.mnt);
-	}
-#else
-	(void)root_bpf;
-	(void)root_dir;
-#endif
-	return inode;
+	return fuse_iget(sb, 1, 0, &attr, 0, 0);
 }
 
 struct fuse_inode_handle {
@@ -962,10 +673,6 @@ static struct dentry *fuse_get_dentry(struct super_block *sb,
 	struct dentry *entry;
 	int err = -ESTALE;
 
-#ifdef CONFIG_FUSE_BPF
-	if (sb->s_root && fuse_inode_has_backing(d_inode(sb->s_root)))
-		goto out_err;
-#endif
 	if (handle->nodeid == 0)
 		goto out_err;
 
@@ -978,7 +685,7 @@ static struct dentry *fuse_get_dentry(struct super_block *sb,
 			goto out_err;
 
 		err = fuse_lookup_name(sb, handle->nodeid, &name, &outarg,
-				       NULL, &inode);
+				       &inode);
 		if (err && err != -ENOENT)
 			goto out_err;
 		if (err || !inode) {
@@ -989,12 +696,6 @@ static struct dentry *fuse_get_dentry(struct super_block *sb,
 		if (get_node_id(inode) != handle->nodeid)
 			goto out_iput;
 	}
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(inode)) {
-		err = -ESTALE;
-		goto out_iput;
-	}
-#endif
 	err = -ESTALE;
 	if (inode->i_generation != handle->generation)
 		goto out_iput;
@@ -1018,13 +719,6 @@ static int fuse_encode_fh(struct inode *inode, u32 *fh, int *max_len,
 	u64 nodeid;
 	u32 generation;
 
-#ifdef CONFIG_FUSE_BPF
-	if ((inode->i_sb->s_root &&
-	     fuse_inode_has_backing(d_inode(inode->i_sb->s_root))) ||
-	    fuse_inode_has_backing(inode) ||
-	    fuse_inode_has_backing(parent))
-		return FILEID_INVALID;
-#endif
 	if (*max_len < len) {
 		*max_len = len;
 		return  FILEID_INVALID;
@@ -1088,17 +782,11 @@ static struct dentry *fuse_get_parent(struct dentry *child)
 	const struct qstr name = QSTR_INIT("..", 2);
 	int err;
 
-#ifdef CONFIG_FUSE_BPF
-	if (fuse_inode_has_backing(child_inode) ||
-	    (child_inode->i_sb->s_root &&
-	     fuse_inode_has_backing(d_inode(child_inode->i_sb->s_root))))
-		return ERR_PTR(-ESTALE);
-#endif
 	if (!fc->export_support)
 		return ERR_PTR(-ESTALE);
 
 	err = fuse_lookup_name(child_inode->i_sb, get_node_id(child_inode),
-			       &name, &outarg, NULL, &inode);
+			       &name, &outarg, &inode);
 	if (err) {
 		if (err == -ENOENT)
 			return ERR_PTR(-ESTALE);
@@ -1135,7 +823,7 @@ static const struct super_operations fuse_super_operations = {
 static void sanitize_global_limit(unsigned *limit)
 {
 	if (*limit == 0)
-		*limit = ((totalram_pages() << PAGE_SHIFT) >> 13) /
+		*limit = ((totalram_pages << PAGE_SHIFT) >> 13) /
 			 sizeof(struct fuse_req);
 
 	if (*limit >= 1 << 16)
@@ -1379,7 +1067,7 @@ static int fuse_fill_super(struct super_block *sb, void *data, int silent)
 	struct fuse_dev *fud;
 	struct fuse_conn *fc;
 	struct inode *root;
-	struct fuse_mount_data d = { };
+	struct fuse_mount_data d;
 	struct file *file;
 	struct dentry *root_dentry;
 	struct fuse_req *init_req;
@@ -1456,12 +1144,11 @@ static int fuse_fill_super(struct super_block *sb, void *data, int silent)
 	sb->s_fs_info = fc;
 
 	err = -ENOMEM;
-	root = fuse_get_root_inode(sb, d.rootmode, d.root_bpf, d.root_dir);
+	root = fuse_get_root_inode(sb, d.rootmode);
 	sb->s_d_op = &fuse_root_dentry_operations;
 	root_dentry = d_make_root(root);
 	if (!root_dentry)
 		goto err_dev_free;
-	fuse_init_dentry_root(root_dentry, d.root_dir);
 	/* Root dentry doesn't have .d_revalidate */
 	sb->s_d_op = &fuse_dentry_operations;
 
@@ -1495,7 +1182,6 @@ static int fuse_fill_super(struct super_block *sb, void *data, int silent)
 	 * CPUs after this
 	 */
 	fput(file);
-	fuse_mount_data_cleanup(&d);
 
 	fuse_send_init(fc, init_req);
 
@@ -1516,7 +1202,6 @@ static int fuse_fill_super(struct super_block *sb, void *data, int silent)
  err_fput:
 	fput(file);
  err:
-	fuse_mount_data_cleanup(&d);
 	return err;
 }
 
@@ -1653,50 +1338,6 @@ static void fuse_fs_cleanup(void)
 
 static struct kobject *fuse_kobj;
 
-#ifdef CONFIG_FUSE_BPF
-static ssize_t fuse_bpf_show(struct kobject *kobj,
-			      struct kobj_attribute *attr, char *buf)
-{
-	return scnprintf(buf, PAGE_SIZE, "supported\n");
-}
-
-static struct kobj_attribute fuse_bpf_attr = __ATTR_RO(fuse_bpf);
-
-static struct attribute *fuse_bpf_feature_attrs[] = {
-	&fuse_bpf_attr.attr,
-	NULL,
-};
-
-static const struct attribute_group fuse_bpf_features_group = {
-	.name = "features",
-	.attrs = fuse_bpf_feature_attrs,
-};
-
-static ssize_t bpf_prog_type_fuse_show(struct kobject *kobj,
-				       struct kobj_attribute *attr, char *buf)
-{
-	return scnprintf(buf, PAGE_SIZE, "%d\n", BPF_PROG_TYPE_FUSE);
-}
-
-static struct kobj_attribute bpf_prog_type_fuse_attr =
-	__ATTR_RO(bpf_prog_type_fuse);
-
-static struct attribute *fuse_bpf_attrs[] = {
-	&bpf_prog_type_fuse_attr.attr,
-	NULL,
-};
-
-static const struct attribute_group fuse_bpf_attr_group = {
-	.attrs = fuse_bpf_attrs,
-};
-
-static const struct attribute_group *fuse_bpf_groups[] = {
-	&fuse_bpf_features_group,
-	&fuse_bpf_attr_group,
-	NULL,
-};
-#endif
-
 static int fuse_sysfs_init(void)
 {
 	int err;
@@ -1711,18 +1352,8 @@ static int fuse_sysfs_init(void)
 	if (err)
 		goto out_fuse_unregister;
 
-#ifdef CONFIG_FUSE_BPF
-	err = sysfs_create_groups(fuse_kobj, fuse_bpf_groups);
-	if (err)
-		goto out_remove_mount_point;
-#endif
-
 	return 0;
 
-#ifdef CONFIG_FUSE_BPF
- out_remove_mount_point:
-	sysfs_remove_mount_point(fuse_kobj, "connections");
-#endif
  out_fuse_unregister:
 	kobject_put(fuse_kobj);
  out_err:
@@ -1731,9 +1362,6 @@ static int fuse_sysfs_init(void)
 
 static void fuse_sysfs_cleanup(void)
 {
-#ifdef CONFIG_FUSE_BPF
-	sysfs_remove_groups(fuse_kobj, fuse_bpf_groups);
-#endif
 	sysfs_remove_mount_point(fuse_kobj, "connections");
 	kobject_put(fuse_kobj);
 }

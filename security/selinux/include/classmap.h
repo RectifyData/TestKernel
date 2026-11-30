@@ -22,8 +22,7 @@
 	    "audit_control", "setfcap"
 
 #define COMMON_CAP2_PERMS  "mac_override", "mac_admin", "syslog", \
-		"wake_alarm", "block_suspend", "audit_read", "perfmon", "bpf", \
-		"checkpoint_restore"
+		"wake_alarm", "block_suspend", "audit_read"
 
 /*
  * Note: The name for any socket class should be suffixed by "socket",
@@ -172,7 +171,5 @@ struct security_class_mapping secclass_map[] = {
 	  { COMMON_CAP2_PERMS, NULL } },
 	{ "bpf",
 	  {"map_create", "map_read", "map_write", "prog_load", "prog_run"} },
-	{ "xdp_socket",
-	  { COMMON_SOCK_PERMS, NULL } },
 	{ NULL }
   };

@@ -104,10 +104,6 @@ static inline u64 get_jiffies_64(void)
 	 ((long)((b) - (a)) < 0))
 #define time_before(a,b)	time_after(b,a)
 
-/* Wrap-safe comparisons for timestamps stored as 32-bit values. */
-#define time_after32(a,b) ((s32)((u32)(b) - (u32)(a)) < 0)
-#define time_before32(a,b) time_after32(b,a)
-
 #define time_after_eq(a,b)	\
 	(typecheck(unsigned long, a) && \
 	 typecheck(unsigned long, b) && \
