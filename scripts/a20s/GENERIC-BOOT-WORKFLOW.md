@@ -17,3 +17,7 @@ cannot be inferred. See [generic-patches](https://github.com/RectifyData/test/tr
 Unsupported trap APIs, signed boot images, unmatched source, missing legacy
 hooks or compilation errors stop the workflow. No device flashing or confirmed
 bootability. Successful outputs are uploaded and published as a prerelease.
+
+## Device profiles
+
+The [device catalog](https://github.com/RectifyData/test/blob/generic-patches/DEVICES.md) lists 50 candidate devices. Name your dump branch after the device codename, for example `device/a20s` or `device/beyond2lte`. The workflow automatically selects the mapped source repository, still requiring exact source commit/configuration and compatible KernelSU hooks. None of the new profiles has been individually compiled or boot-tested.

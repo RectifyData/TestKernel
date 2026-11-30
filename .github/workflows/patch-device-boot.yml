@@ -31,7 +31,7 @@ jobs:
       - name: Checkout generic patches
         uses: actions/checkout@v4
         with:
-          ref: c1891de4ffc9584968d1506877264f0f29ab41b3
+          ref: af8977c918ca674da88203fa16dde9227aef85ff
           path: patches
           persist-credentials: false
       - name: Test repacker
@@ -40,7 +40,8 @@ jobs:
         id: device
         env:
           SOURCE_REPO: ${{ github.repository }}
-        run: python3 patches/prepare-device.py dump device-plan --repo "$SOURCE_REPO"
+          DUMP_BRANCH: ${{ inputs.dump_branch }}
+        run: python3 patches/prepare-device.py dump device-plan --repo "$SOURCE_REPO" --branch "$DUMP_BRANCH"
       - name: Checkout matching kernel source
         uses: actions/checkout@v4
         with:
@@ -108,7 +109,7 @@ jobs:
           from pathlib import Path
           def sha(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()
           report = json.loads(Path('device-plan/plan.json').read_text())
-          report.update(patches_commit='c1891de4ffc9584968d1506877264f0f29ab41b3', kernelsu=json.loads(Path('device-plan/ksu.json').read_text()),
+          report.update(patches_commit='af8977c918ca674da88203fa16dde9227aef85ff', kernelsu=json.loads(Path('device-plan/ksu.json').read_text()),
                         replacement_kernel_sha256=sha('built/kernel'),patched_boot_sha256=sha('result/boot-patched.img'),
                         emulation_requested=os.environ['ENABLE']=='true',device_boot_verified=False)
           Path('result/build-report.json').write_text(json.dumps(report,indent=2)+'\n')
