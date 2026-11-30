@@ -150,6 +150,8 @@ def main():
         fail('Activation requires exact boot_sha256, boot_partition_bytes and accept_experimental_translator=true')
     if re.search(rb'(?:^|[\s\"])a20s\.(?:mops|sve)=',conf,re.M):
         fail('Existing translator boot flags in kernel config require manual review')
+    if enable and b'CONFIG_CMDLINE_FORCE=y' in conf.splitlines():
+        fail('Forced kernel command line can suppress boot flags; device-specific review required')
     adapter = a.dump/'build-patched-kernel.sh'
     if adapter.is_symlink():
         fail('Build adapter cannot be a symlink')

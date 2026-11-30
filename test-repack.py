@@ -51,6 +51,11 @@ class Test(unittest.TestCase):
             with self.assertRaises(ValueError): m.repack(image,kernel(10),65536)
         with self.assertRaises(ValueError): m.repack(old,kernel(10),4096)
         with self.assertRaises(ValueError): m.repack(old,kernel(10)+b'different dtb',65536)
+    def test_existing_flags(self):
+        old=bytearray(boot(0,kernel(4)))
+        old[64:64+len(b'a20s.sve=1')]=b'a20s.sve=1'
+        with self.assertRaises(ValueError): m.repack(bytes(old),kernel(10),65536)
+        with self.assertRaises(ValueError): m.repack(bytes(old),kernel(10),65536,True)
     def test_marker(self):
         old=boot(0,kernel(4)+b'dtb',m.MARKER)
         new=m.repack(old,kernel(10)+b'dtb',65536)
