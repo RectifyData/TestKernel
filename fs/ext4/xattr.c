@@ -817,7 +817,7 @@ int ext4_get_inode_usage(struct inode *inode, qsize_t *usage)
 	void *end;
 	int ret;
 
-	lockdep_assert_held_read(&EXT4_I(inode)->xattr_sem);
+	lockdep_assert_held(&EXT4_I(inode)->xattr_sem);
 
 	if (ext4_test_inode_state(inode, EXT4_STATE_XATTR)) {
 		ret = ext4_get_inode_loc(inode, &iloc);

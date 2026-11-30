@@ -334,6 +334,7 @@ struct dquot_operations {
 	int (*get_projid) (struct inode *, kprojid_t *);/* Get project ID */
 	/* Get next ID with active quota structure */
 	int (*get_next_id) (struct super_block *sb, struct kqid *qid);
+	int (*get_inode_usage)(struct inode *, qsize_t *);
 };
 
 struct path;
@@ -489,6 +490,7 @@ enum {
 						 */
 #define DQUOT_NEGATIVE_USAGE	(1 << (DQUOT_STATE_LAST + 1))
 					       /* Allow negative quota usage */
+#define DQUOT_NOLIST_DIRTY	(1 << (DQUOT_STATE_LAST + 2))
 static inline unsigned int dquot_state_flag(unsigned int flags, int type)
 {
 	return flags << type;

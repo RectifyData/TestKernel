@@ -444,7 +444,7 @@ struct fscrypt_master_key_secret {
 	 */
 	u8			raw[FSCRYPT_MAX_HW_WRAPPED_KEY_SIZE];
 
-} __randomize_layout;
+}; /* This 4.9 compiler tree has no RANDSTRUCT plugin. */
 
 /*
  * fscrypt_master_key - an in-use master key
@@ -526,7 +526,7 @@ struct fscrypt_master_key {
 	siphash_key_t		mk_ino_hash_key;
 	bool			mk_ino_hash_key_initialized;
 
-} __randomize_layout;
+}; /* This 4.9 compiler tree has no RANDSTRUCT plugin. */
 
 static inline bool
 is_master_key_secret_present(const struct fscrypt_master_key_secret *secret)

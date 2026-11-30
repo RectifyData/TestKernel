@@ -3328,4 +3328,19 @@ int vfs_ioc_setflags_prepare(struct inode *inode, unsigned int oldflags,
 			     unsigned int flags);
 #define AID_USE_ROOT_RESERVED KGIDT_INIT(5678)
 
+#ifdef CONFIG_UNICODE
+bool needs_casefold(const struct inode *dir);
+int generic_ci_d_compare(const struct dentry *dentry, unsigned int len,
+			 const char *str, const struct qstr *name);
+int generic_ci_d_hash(const struct dentry *dentry, struct qstr *str);
+#endif
+void generic_set_encrypted_ci_d_ops(struct inode *dir, struct dentry *dentry);
+int vfs_ioc_fssetxattr_check(struct inode *inode, const struct fsxattr *old_fa,
+			    struct fsxattr *fa);
+static inline void simple_fill_fsxattr(struct fsxattr *fa, __u32 xflags)
+{
+	memset(fa, 0, sizeof(*fa));
+	fa->fsx_xflags = xflags;
+}
+
 #endif /* _LINUX_FS_H */
