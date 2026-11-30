@@ -27,6 +27,8 @@ jobs:
           git -C "$tc" checkout --detach FETCH_HEAD
           sed -i '1s|^#!/usr/bin/python$|#!/usr/bin/env python3|' "$tc/bin/aarch64-linux-android-gcc"
           echo "CROSS_COMPILE=$tc/bin/aarch64-linux-android-" >> "$GITHUB_ENV"
+      - name: Test MOPS emulator with host stubs
+        run: bash scripts/a20s/test-mops-emu.sh
       - name: Compile kernel
         env:
           HOSTCFLAGS: -fcommon

@@ -1016,6 +1016,14 @@ config ARM64_VHE
 
 endmenu
 
+config ARM64_MOPS_EMULATION
+	bool "Experimental userspace MOPS forward-copy/fill emulation"
+	default n
+	help
+	  Compile a restricted undefined-instruction emulator for ordinary
+	  AArch64 CPYF and SET instructions. Requires a20s.mops=1 at boot.
+	  Does not advertise CPU features or support the full MOPS ISA.
+
 menu "ARMv8.2 architectural features"
 
 config ARM64_UAO
