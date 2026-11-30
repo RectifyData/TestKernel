@@ -63,6 +63,7 @@ def main():
     p.add_argument('dump', type=Path)
     p.add_argument('out', type=Path)
     p.add_argument('--repo', required=True)
+    p.add_argument('--branch', default='')
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     boot = a.dump/'boot.img'
@@ -90,7 +91,22 @@ def main():
     banner_text = banner.group(0).decode('ascii','replace')
     nums = re.match(r'(\d+)\.(\d+)\.(\d+)',release)
     major,minor,patch = map(int,nums.groups())
-    repo = d.get('source_repo',a.repo)
+    catalog = json.loads(Path(__file__).with_name('devices.json').read_text())['devices']
+    profiles = {entry['codename']:entry for entry in catalog}
+    branch = a.branch.lower()
+    for prefix in ('devices/', 'device/', 'dumps/', 'dump/', 'dump-', 'device-'):
+        if branch.startswith(prefix):
+            branch = branch[len(prefix):]
+            break
+    codename = d.get('device', branch)
+    if not isinstance(codename,str):
+        fail('device must be a codename string')
+    profile = profiles.get(codename.lower())
+    if 'device' in d and not profile:
+        fail('Unknown explicit device codename; omit device for custom builds')
+    repo = d.get('source_repo', profile['source_repo'] if profile else a.repo)
+    if profile and not d.get('source_repo') and profile['kernel_series'] != f'{major}.{minor}':
+        fail(f"Detected kernel series does not match profile {profile['codename']}; provide exact source_repo/source_commit for custom kernels")
     source = d.get('source_commit')
     detected = re.search(r'-g([0-9a-f]{7,40})(?:[^0-9a-f]|$)',release)
     if not source:
@@ -127,7 +143,8 @@ def main():
         compiler = 'clang'
     else:
         compiler = 'adapter-required'
-    plan = dict(source_repo=repo,source_commit=commit,kernel_release=release,
+    plan = dict(device=profile['codename'] if profile else None,device_name=profile['name'] if profile else None,
+                source_repo=repo,source_commit=commit,kernel_release=release,
                 kernel_series=f'{major}.{minor}',kernel_version=f'{major}.{minor}.{patch}',
                 compiler=compiler,ksu_track='legacy' if (major,minor)<(5,10) else 'stable',
                 boot_header_version=version,page_size=page,partition_size=size,
