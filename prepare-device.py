@@ -141,9 +141,15 @@ def main():
         fail('No embedded IKCONFIG. Supply exact device kernel.config.')
     if b'CONFIG_ARM64=y' not in conf.splitlines():
         fail('Not an ARM64 kernel config')
+    if b'CONFIG_ARM64_SVE=y' in conf.splitlines() or b'CONFIG_ARM64_SME=y' in conf.splitlines():
+        fail('Native SVE/SME support present; legacy translator integration requires manual review')
     enable = d.get('enable_emulation',False)
     if type(enable) is not bool:
         fail('enable_emulation must be boolean')
+    if enable and (d.get('boot_sha256') != digest or d.get('accept_experimental_translator') is not True or 'boot_partition_bytes' not in d):
+        fail('Activation requires exact boot_sha256, boot_partition_bytes and accept_experimental_translator=true')
+    if re.search(rb'(?:^|[\s\"])a20s\.(?:mops|sve)=',conf,re.M):
+        fail('Existing translator boot flags in kernel config require manual review')
     adapter = a.dump/'build-patched-kernel.sh'
     if adapter.is_symlink():
         fail('Build adapter cannot be a symlink')

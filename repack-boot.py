@@ -89,6 +89,12 @@ def repack(data, kernel, partition_size, enable=False):
             raise ValueError('appended gzip kernel metadata/DTB differs')
     else:
         raise ValueError('non-gzip kernel layout requires a device-specific repacker')
+    if v <= 2:
+        original_cmd = bytes(header[64:576]).split(b'\0',1)[0] + bytes(header[608:1632]).split(b'\0',1)[0]
+    else:
+        original_cmd = bytes(header[44:1580]).split(b'\0',1)[0]
+    if any(x.startswith((b'a20s.mops=',b'a20s.sve=')) for x in original_cmd.split()):
+        raise ValueError('Original boot already contains translator flags; manual review required')
     parts[0] = kernel
     struct.pack_into('<I', header, 8, len(kernel))
     if v in (1, 2) and (parts[3] or u64(header, 1636)):

@@ -30,3 +30,7 @@ workflow. SME is excluded. Kernel boot and root access need device testing.
 ## Translator-only device catalog
 
 See [50 translator device profiles](DEVICES.md). These profiles are exclusively for translator source lookup; KernelSU Next selection is independent, including for unlisted devices. Name the selected branch after a device codename (or `device/<codename>` or `dump/<codename>`) for source repository detection. Profiles are candidates, not individually verified builds. Exact source/config and compatibility checks remain mandatory.
+
+## Conservative translator policy
+
+Runtime activation is OFF by default. To request experimental activation, device.json must include the exact original boot_sha256, actual boot_partition_bytes, enable_emulation=true and accept_experimental_translator=true. Existing boot flags, native SVE/SME, incompatible source interfaces, conflicting emulator sources, protected configuration changes, and failed host tests abort the build. The catalog is only a source lookup, not permission to enable the emulator. Even after checks, no physical boot or complete instruction semantics are certified.
