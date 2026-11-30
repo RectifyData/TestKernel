@@ -1,0 +1,145 @@
+name: Patch device boot image
+on:
+  workflow_dispatch:
+    inputs:
+      dump_branch:
+        description: Branch containing boot.img and matching device build metadata
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  patch:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - name: Validate selected branch
+        env:
+          DUMP_BRANCH: ${{ inputs.dump_branch }}
+        run: |
+          git check-ref-format --branch "$DUMP_BRANCH" >/dev/null
+          test "$DUMP_BRANCH" != generic-patches
+      - name: Checkout boot dump branch
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/${{ inputs.dump_branch }}
+          path: dump
+          persist-credentials: false
+          lfs: true
+      - name: Checkout generic patches
+        uses: actions/checkout@v4
+        with:
+          ref: 652eec38877decefbe7df757089678605822b7d9
+          path: patches
+          persist-credentials: false
+      - name: Test repacker
+        run: python3 patches/test-repack.py
+      - name: Validate dump and build metadata
+        id: device
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+          root = Path('dump')
+          for name in ('boot.img','device.json','build-patched-kernel.sh'):
+              p = root / name
+              if not p.is_file() or p.is_symlink():
+                  raise SystemExit('Missing regular file on selected branch: ' + name)
+          d = json.loads((root/'device.json').read_text())
+          sha = d.get('source_commit')
+          if not isinstance(sha, str) or not re.fullmatch(r'[a-f0-9]{40}',sha):
+              raise SystemExit('A matching pinned kernel source_commit is required; a binary boot dump is insufficient.')
+          size = d.get('boot_partition_bytes')
+          if type(size) is not int or not 4096 <= size <= 512*1024*1024:
+              raise SystemExit('Provide the actual boot_partition_bytes, up to 512 MiB.')
+          boot = root/'boot.img'
+          if not 0 < boot.stat().st_size <= size:
+              raise SystemExit('Invalid boot image size.')
+          digest = hashlib.sha256(boot.read_bytes()).hexdigest()
+          if digest != d.get('boot_sha256'):
+              raise SystemExit('boot.img SHA-256 does not match device.json')
+          enable = d.get('enable_emulation',False)
+          if type(enable) is not bool:
+              raise SystemExit('enable_emulation must be a boolean')
+          import importlib.util
+          spec = importlib.util.spec_from_file_location('repack','patches/repack-boot.py')
+          mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+          mod.parse(boot.read_bytes())
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write(f'source_commit={sha}\npartition_size={size}\nenable={str(enable).lower()}\n')
+              f.write('dump_commit='+subprocess.check_output(['git','-C','dump','rev-parse','HEAD'],text=True).strip()+'\n')
+          PY
+      - name: Checkout matching kernel source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.device.outputs.source_commit }}
+          path: kernel
+          persist-credentials: false
+      - name: Install common build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu clang lld
+      - name: Apply generic kernel patches
+        run: python3 patches/apply-patches.py kernel
+      - name: Compile matching device kernel
+        env:
+          KERNEL_SOURCE: ${{ github.workspace }}/kernel
+          OUTPUT_DIR: ${{ github.workspace }}/built
+        run: |
+          mkdir -p "$OUTPUT_DIR"
+          bash dump/build-patched-kernel.sh
+          test -s "$OUTPUT_DIR/kernel"
+          test -s "$OUTPUT_DIR/kernel.config"
+          grep -qx 'CONFIG_ARM64_MOPS_EMULATION=y' "$OUTPUT_DIR/kernel.config"
+          grep -qx 'CONFIG_ARM64_SVE_EMULATION=y' "$OUTPUT_DIR/kernel.config"
+      - name: Repack and verify boot image
+        env:
+          PARTITION_SIZE: ${{ steps.device.outputs.partition_size }}
+          ENABLE: ${{ steps.device.outputs.enable }}
+          SOURCE_COMMIT: ${{ steps.device.outputs.source_commit }}
+          DUMP_COMMIT: ${{ steps.device.outputs.dump_commit }}
+        run: |
+          mkdir -p result
+          args=()
+          if [[ "$ENABLE" == true ]]; then args+=(--enable); fi
+          python3 patches/repack-boot.py dump/boot.img built/kernel result/boot-patched.img --partition-size "$PARTITION_SIZE" "${args[@]}"
+          cp built/kernel.config result/kernel.config
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          def sha(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+          report = dict(source_commit=os.environ['SOURCE_COMMIT'],dump_commit=os.environ['DUMP_COMMIT'],
+                        patches_commit='652eec38877decefbe7df757089678605822b7d9',original_boot_sha256=sha('dump/boot.img'),
+                        replacement_kernel_sha256=sha('built/kernel'),patched_boot_sha256=sha('result/boot-patched.img'),
+                        emulation_requested=os.environ['ENABLE']=='true',device_boot_verified=False)
+          Path('result/build-report.json').write_text(json.dumps(report,indent=2)+'\n')
+          PY
+          (cd result && sha256sum boot-patched.img kernel.config build-report.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patched-boot
+          path: result/
+          if-no-files-found: error
+  publish:
+    needs: patch
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: patched-boot
+          path: result
+      - name: Verify and publish experimental prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd result && sha256sum -c SHA256SUMS)
+          gh release create "patched-boot-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Experimental patched boot #${GITHUB_RUN_NUMBER}" \
+            --notes "Source-built experimental MOPS/SVE/SVE2 subset; no SME. Device boot not tested. Inspect build-report.json before use." \
+            result/boot-patched.img result/kernel.config result/build-report.json result/SHA256SUMS
