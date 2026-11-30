@@ -94,12 +94,29 @@ fault:
 	return 0;
 }
 
+static int sve_signed_imm5(unsigned int value)
+{
+	return (int)(value & 15) - (int)(value & 16);
+}
+
+static __uint128_t sve_index(unsigned int bits, int first, int step)
+{
+	__uint128_t result = 0;
+	unsigned long mask = ~0UL >> (64 - bits);
+	unsigned int i;
+
+	for (i = 0; i < 128 / bits; ++i)
+		result |= (__uint128_t)((unsigned long)(first + (int)i * step) & mask)
+			<< (i * bits);
+	return result;
+}
+
 static int sve_emu_handler(struct pt_regs *regs, u32 insn)
 {
 	unsigned int d = insn & 31, n = (insn >> 5) & 31;
 	unsigned int m = (insn >> 16) & 31;
 	unsigned int op = insn & 0xffe0fc00U;
-	unsigned long result;
+	unsigned long result, scalar;
 	unsigned int bits = 8U << ((insn >> 22) & 3);
 	int imm;
 	struct fpsimd_state *state;
@@ -158,7 +175,18 @@ static int sve_emu_handler(struct pt_regs *regs, u32 insn)
 	if ((insn & 0xff3ffc00U) == 0x05203800U ||
 	    (insn & 0xff3ffc00U) == 0x05383800U)
 		op = insn & 0xff3ffc00U;
+	if ((insn & 0xff20fc00U) == 0x04204000U)
+		op = 0x04204000U; /* INDEX immediate, immediate */
+	if ((insn & 0xff3fc000U) == 0x2538c000U) {
+		/* DUP signed imm8, optionally shifted left eight bits. */
+		if (bits == 8 && (insn & 0x2000U))
+			return 1;
+		op = 0x2538c000U;
+	}
 	switch (op) {
+	case 0x04204000U: /* INDEX immediates */
+	case 0x2538c000U: /* DUP immediate */
+	case 0x04e03000U: /* BIC */
 	case 0x04200000U: /* ADD */
 	case 0x04200400U: /* SUB */
 	case 0x04206000U: /* MUL */
@@ -191,11 +219,22 @@ static int sve_emu_handler(struct pt_regs *regs, u32 insn)
 	case 0x04203000U: a = b & c; break;
 	case 0x04603000U: a = b | c; break;
 	case 0x04a03000U: a = b ^ c; break;
+	case 0x04e03000U: a = c & ~b; break;
+	case 0x04204000U: a = sve_index(bits, sve_signed_imm5(n), sve_signed_imm5(m)); break;
+	case 0x2538c000U:
+		imm = (insn >> 5) & 255;
+		if (imm & 128)
+			imm -= 256;
+		scalar = (unsigned long)(long)imm;
+		if (insn & 0x2000U)
+			scalar <<= 8;
+		a = sve_lanes(0x05203800U, bits, b, c, scalar);
+		break;
 	case 0x04203800U: a ^= b ^ c; break;
 	case 0x04603800U: a ^= b & ~c; break;
 	case 0x04203c00U: a = (a & c) | (b & ~c); break;
 	case 0x4520f400U: bits = 64; /* fall through */
-	default: a = sve_lanes(op, bits, b, c, n == 31 ? 0 : regs->regs[n]); break;
+	default: a = sve_lanes(op, bits, b, c, n == 31 ? regs->sp : regs->regs[n]); break;
 	}
 	state->vregs[d] = a;
 	fpsimd_update_current_state(state);
@@ -218,6 +257,9 @@ static struct undef_hook sve_emu_hooks[] = {
 	SVE_HOOK(0xffe0fc00U, 0x04203000U),
 	SVE_HOOK(0xffe0fc00U, 0x04603000U),
 	SVE_HOOK(0xffe0fc00U, 0x04a03000U),
+	SVE_HOOK(0xffe0fc00U, 0x04e03000U),
+	SVE_HOOK(0xff20fc00U, 0x04204000U),
+	SVE_HOOK(0xff3fc000U, 0x2538c000U),
 	SVE_HOOK(0xffe0fc00U, 0x04203800U),
 	SVE_HOOK(0xffe0fc00U, 0x04603800U),
 	SVE_HOOK(0xff20fc00U, 0x04200000U),

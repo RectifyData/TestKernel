@@ -15,7 +15,7 @@ implemented. Real EL0 fault/restart behavior needs hardware testing.
 
 ## SVE/SVE2
 Fixed 128-bit vector length. Supported SVE: RDVL, ADDVL, ADDPL,
-unpredicated MOVPRFX, AND, ORR, EOR, ADD, SUB, MUL, DUP (scalar), REV,
+unpredicated MOVPRFX, AND, ORR, EOR, BIC, ADD, SUB, MUL, DUP (scalar and immediate), INDEX (two signed immediates), REV,
 CNT/INC (ALL pattern), and whole-vector LDR/STR. Supported SVE2: EOR3,
 BCAX, BSL, and optional SHA3-family RAX1.
 At 128 bits the vector registers alias FPSIMD; existing per-task FPSIMD
@@ -35,3 +35,8 @@ https://www.kernel.org/doc/html/latest/arch/arm64/sve.html
 The extended handlers reject tagged addresses and pointer wraparound rather
 than emulating unsupported address tag semantics. Whole-vector loads commit
 only after successful reads; stores preserve byte-wise fault behavior.
+
+A20s-specific additions: DUP uses SP/WSP for register encoding 31, not zero.
+INDEX immediate operands are sign-extended and each lane wraps to its element
+width. The byte-sized shifted DUP encoding is rejected. New opcode fixtures
+were independently assembled with Clang 17. Predicate and SME state are unchanged.

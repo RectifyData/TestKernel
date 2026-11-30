@@ -154,12 +154,26 @@ static void sve_cases(void){
   bad_write=0;assert(!sve_emu_handler(&r,0xe5804020)&&!memcmp(dst,src,16));
   r.regs[1]=0xff00000000000000UL;assert(sve_emu_handler(&r,0x85804020)==1);
   assert(preempt_depth==0);
+  /* Independent assembler encodings for BIC, DUP from SP, DUP immediate and INDEX. */
+  v[1]=((__uint128_t)0x123456789abcdef0UL<<64)|0xff00ff00ff00ff00UL;
+  v[2]=((__uint128_t)0xfedcba9876543210UL<<64)|0x0102010201020102UL;
+  assert(!sve_emu_handler(&r,0x04e23020)&&v[0]==(v[1]&~v[2]));
+  r.sp=0x123456789abcdef0UL;
+  assert(!sve_emu_handler(&r,0x05e03be0)&&v[0]==(((__uint128_t)r.sp<<64)|r.sp));
+  assert(!sve_emu_handler(&r,0x05a03be0)&&v[0]==(((__uint128_t)0x9abcdef09abcdef0UL<<64)|0x9abcdef09abcdef0UL));
+  assert(!sve_emu_handler(&r,0x2538dfe0)&&v[0]==~(__uint128_t)0);
+  assert(!sve_emu_handler(&r,0x2578c540)&&v[0]==(((__uint128_t)0x002a002a002a002aUL<<64)|0x002a002a002a002aUL));
+  assert(!sve_emu_handler(&r,0x25f8f000)&&v[0]==(((__uint128_t)0xffffffffffff8000UL<<64)|0xffffffffffff8000UL));
+  assert(!sve_emu_handler(&r,0x042f4200));
+  for(unsigned i=0;i<16;i++)assert((u8)(v[0]>>(8*i))==(u8)(-16+(int)i*15));
+  assert(!sve_emu_handler(&r,0x04f041ff)&&v[31]==(((__uint128_t)~0UL<<64)|15));
+  unsigned long prior=r.pc;assert(sve_emu_handler(&r,0x2538ffe0)==1&&r.pc==prior);
   unsigned long pc=r.pc;assert(sve_emu_handler(&r,0x2518e3e0)==1&&r.pc==pc); /* PTRUE unsupported */
   r.pstate=PSR_MODE32_BIT;assert(sve_emu_handler(&r,0x04bf5020)==1);
   r.pstate=1;assert(sve_emu_handler(&r,0x04bf5020)==1);r.pstate=0;
   fs=0;assert(sve_emu_handler(&r,0x04bf5020)==1);fs=USER_DS;
   unsigned old=registered;assert(!sve_emu_init()&&registered==old);
-  assert(sve_emu_setup(NULL)==-EINVAL);assert(!sve_emu_setup("1"));assert(!sve_emu_init()&&registered==old+20);
+  assert(sve_emu_setup(NULL)==-EINVAL);assert(!sve_emu_setup("1"));assert(!sve_emu_init()&&registered==old+23);
 }
 int main(void){
   unsigned long lens[]={0,1,4095,4096,4097,8192,8199};
