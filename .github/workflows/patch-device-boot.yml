@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       dump_branch:
-        description: Branch containing boot.img and matching device build metadata
+        description: Branch containing boot.img
         required: true
         type: string
 
@@ -31,75 +31,72 @@ jobs:
       - name: Checkout generic patches
         uses: actions/checkout@v4
         with:
-          ref: 652eec38877decefbe7df757089678605822b7d9
+          ref: c1891de4ffc9584968d1506877264f0f29ab41b3
           path: patches
           persist-credentials: false
       - name: Test repacker
         run: python3 patches/test-repack.py
-      - name: Validate dump and build metadata
+      - name: Detect boot image, kernel version and matching source
         id: device
-        run: |
-          python3 - <<'PY'
-          import hashlib, json, os, re, subprocess
-          from pathlib import Path
-          root = Path('dump')
-          for name in ('boot.img','device.json','build-patched-kernel.sh'):
-              p = root / name
-              if not p.is_file() or p.is_symlink():
-                  raise SystemExit('Missing regular file on selected branch: ' + name)
-          d = json.loads((root/'device.json').read_text())
-          sha = d.get('source_commit')
-          if not isinstance(sha, str) or not re.fullmatch(r'[a-f0-9]{40}',sha):
-              raise SystemExit('A matching pinned kernel source_commit is required; a binary boot dump is insufficient.')
-          size = d.get('boot_partition_bytes')
-          if type(size) is not int or not 4096 <= size <= 512*1024*1024:
-              raise SystemExit('Provide the actual boot_partition_bytes, up to 512 MiB.')
-          boot = root/'boot.img'
-          if not 0 < boot.stat().st_size <= size:
-              raise SystemExit('Invalid boot image size.')
-          digest = hashlib.sha256(boot.read_bytes()).hexdigest()
-          if digest != d.get('boot_sha256'):
-              raise SystemExit('boot.img SHA-256 does not match device.json')
-          enable = d.get('enable_emulation',False)
-          if type(enable) is not bool:
-              raise SystemExit('enable_emulation must be a boolean')
-          import importlib.util
-          spec = importlib.util.spec_from_file_location('repack','patches/repack-boot.py')
-          mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
-          mod.parse(boot.read_bytes())
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
-              f.write(f'source_commit={sha}\npartition_size={size}\nenable={str(enable).lower()}\n')
-              f.write('dump_commit='+subprocess.check_output(['git','-C','dump','rev-parse','HEAD'],text=True).strip()+'\n')
-          PY
+        env:
+          SOURCE_REPO: ${{ github.repository }}
+        run: python3 patches/prepare-device.py dump device-plan --repo "$SOURCE_REPO"
       - name: Checkout matching kernel source
         uses: actions/checkout@v4
         with:
+          repository: ${{ steps.device.outputs.source_repo }}
           ref: ${{ steps.device.outputs.source_commit }}
           path: kernel
           persist-credentials: false
       - name: Install common build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu clang lld
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu clang lld
+      - name: Verify source version
+        env:
+          EXPECTED_VERSION: ${{ steps.device.outputs.kernel_version }}
+        run: |
+          actual="$(make -s -C kernel kernelversion)"
+          test "${actual%%-*}" = "$EXPECTED_VERSION" || { echo "Kernel source version mismatch: $actual"; exit 1; }
       - name: Apply generic kernel patches
         run: python3 patches/apply-patches.py kernel
+      - name: Resolve and integrate latest KernelSU Next
+        env:
+          KSU_TRACK: ${{ steps.device.outputs.ksu_track }}
+        run: bash patches/integrate-ksu.sh kernel "$KSU_TRACK" device-plan
       - name: Compile matching device kernel
         env:
           KERNEL_SOURCE: ${{ github.workspace }}/kernel
           OUTPUT_DIR: ${{ github.workspace }}/built
+          DEVICE_PLAN: ${{ github.workspace }}/device-plan
+          KERNEL_COMPILER: ${{ steps.device.outputs.compiler }}
+          KSU_TRACK: ${{ steps.device.outputs.ksu_track }}
+          CUSTOM_ADAPTER: ${{ steps.device.outputs.custom_adapter }}
         run: |
           mkdir -p "$OUTPUT_DIR"
-          bash dump/build-patched-kernel.sh
+          KSU_COMMIT="$(git -C kernel/KernelSU-Next rev-parse HEAD)"
+          export KSU_COMMIT
+          if [[ "$CUSTOM_ADAPTER" == true ]]; then
+            bash dump/build-patched-kernel.sh
+          else
+            bash patches/build-auto.sh
+          fi
+          test "$(git -C kernel/KernelSU-Next rev-parse HEAD)" = "$KSU_COMMIT"
           test -s "$OUTPUT_DIR/kernel"
           test -s "$OUTPUT_DIR/kernel.config"
-          grep -qx 'CONFIG_ARM64_MOPS_EMULATION=y' "$OUTPUT_DIR/kernel.config"
-          grep -qx 'CONFIG_ARM64_SVE_EMULATION=y' "$OUTPUT_DIR/kernel.config"
+          test -s "$OUTPUT_DIR/vmlinux"
+          for option in ARM64_MOPS_EMULATION ARM64_SVE_EMULATION KSU; do
+            grep -qx "CONFIG_$option=y" "$OUTPUT_DIR/kernel.config"
+          done
+          aarch64-linux-gnu-nm "$OUTPUT_DIR/vmlinux" > "$OUTPUT_DIR/symbols.txt"
+          for symbol in mops_handler sve_emu_handler kernelsu_init; do
+            grep -Eq "[[:space:]]$symbol$" "$OUTPUT_DIR/symbols.txt"
+          done
       - name: Repack and verify boot image
         env:
           PARTITION_SIZE: ${{ steps.device.outputs.partition_size }}
           ENABLE: ${{ steps.device.outputs.enable }}
           SOURCE_COMMIT: ${{ steps.device.outputs.source_commit }}
-          DUMP_COMMIT: ${{ steps.device.outputs.dump_commit }}
         run: |
           mkdir -p result
           args=()
@@ -110,8 +107,8 @@ jobs:
           import hashlib,json,os
           from pathlib import Path
           def sha(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()
-          report = dict(source_commit=os.environ['SOURCE_COMMIT'],dump_commit=os.environ['DUMP_COMMIT'],
-                        patches_commit='652eec38877decefbe7df757089678605822b7d9',original_boot_sha256=sha('dump/boot.img'),
+          report = json.loads(Path('device-plan/plan.json').read_text())
+          report.update(patches_commit='c1891de4ffc9584968d1506877264f0f29ab41b3', kernelsu=json.loads(Path('device-plan/ksu.json').read_text()),
                         replacement_kernel_sha256=sha('built/kernel'),patched_boot_sha256=sha('result/boot-patched.img'),
                         emulation_requested=os.environ['ENABLE']=='true',device_boot_verified=False)
           Path('result/build-report.json').write_text(json.dumps(report,indent=2)+'\n')
@@ -141,5 +138,5 @@ jobs:
           gh release create "patched-boot-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --target "$GITHUB_SHA" --prerelease \
             --title "Experimental patched boot #${GITHUB_RUN_NUMBER}" \
-            --notes "Source-built experimental MOPS/SVE/SVE2 subset; no SME. Device boot not tested. Inspect build-report.json before use." \
+            --notes "Source-built experimental MOPS/SVE/SVE2 subset and dynamically resolved KernelSU Next; no SME. Device boot not tested. Inspect build-report.json before use." \
             result/boot-patched.img result/kernel.config result/build-report.json result/SHA256SUMS
