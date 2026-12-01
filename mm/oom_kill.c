@@ -528,33 +528,21 @@ static bool __oom_reap_task_mm(struct task_struct *tsk, struct mm_struct *mm,
 		goto unlock_oom;
 	}
 
-	/*
-	 * If the mm has notifiers then we would need to invalidate them around
-	 * unmap_page_range and that is risky because notifiers can sleep and
-	 * what they do is basically undeterministic.  So let's have a short
-	 * sleep to give the oom victim some more time.
-	 * TODO: we really want to get rid of this ugly hack and make sure that
-	 * notifiers cannot block for unbounded amount of time and add
-	 * mmu_notifier_invalidate_range_{start,end} around unmap_page_range
-	 */
-	if (mm_has_notifiers(mm)) {
+	/* Already reclaimed address spaces need no further work. */
+	if (test_bit(MMF_OOM_SKIP, &mm->flags)) {
 		up_read(&mm->mmap_sem);
-		if (synchronous)
-			ret = false;
-		else
-			schedule_timeout_idle(HZ);
+		trace_skip_task_reaping(tsk->pid);
 		goto unlock_oom;
 	}
 
 	/*
-	 * MMF_OOM_SKIP is set by exit_mmap when the OOM reaper can't
-	 * work on the mm anymore. The check for MMF_OOM_SKIP must run
-	 * under mmap_sem for reading because it serializes against the
-	 * down_write();up_write() cycle in exit_mmap().
+	 * This tree lacks nonblocking MMU notifier invalidation. Do not
+	 * unmap registered ranges, falsely report success, or sleep while
+	 * holding oom_lock. The asynchronous reaper already retries.
 	 */
-	if (test_bit(MMF_OOM_SKIP, &mm->flags)) {
+	if (mm_has_notifiers(mm)) {
 		up_read(&mm->mmap_sem);
-		trace_skip_task_reaping(tsk->pid);
+		ret = false;
 		goto unlock_oom;
 	}
 
