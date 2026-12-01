@@ -13,6 +13,8 @@ on:
       - 'net/core/filter.c'
       - 'net/netfilter/xt_bpf.c'
       - 'include/uapi/linux/bpf.h'
+      - 'init/version.c'
+      - 'init/Kconfig'
       - 'scripts/a20s/bpf-smoke.c'
       - 'arch/arm64/configs/a20s_eur_open_defconfig'
       - '.github/workflows/a20s-kernel.yml'
@@ -96,6 +98,14 @@ jobs:
           bash -n artifacts/collect-boot-evidence.sh
           printf '%s\n' "$GITHUB_SHA" > artifacts/source-commit.txt
           cat out/include/config/kernel.release > artifacts/kernel-release.txt
+          if grep -Fxq CONFIG_A20S_ANDROID_54_UTS_COMPAT=y artifacts/kernel.config; then
+            grep -Eq '^4\.9\.227([.-]|$)' artifacts/kernel-release.txt
+            strings out/vmlinux > "$RUNNER_TEMP/kernel-strings.txt"
+            grep -Fxq '5.4.0-a20s-compat' "$RUNNER_TEMP/kernel-strings.txt"
+            printf '%s\n' '5.4.0-a20s-compat' > artifacts/userspace-release.txt
+          else
+            cp artifacts/kernel-release.txt artifacts/userspace-release.txt
+          fi
           mkdir artifacts/device-tree
           cp arch/arm64/boot/dts/qcom/sdm450-pmi632.dts arch/arm64/boot/dts/qcom/sdm450-pmi632-mtp-s3-S86117AA1.dts artifacts/device-tree/
           for f in out/arch/arm64/boot/dts/qcom/sdm450-pmi632.dtb out/arch/arm64/boot/dts/qcom/sdm450-pmi632-mtp-s3-S86117AA1.dtbo; do
