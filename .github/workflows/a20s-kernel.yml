@@ -6,6 +6,9 @@ on:
     paths:
       - 'drivers/android/**'
       - 'arch/arm64/kernel/*_emu.c'
+      - 'arch/arm64/kernel/traps.c'
+      - 'scripts/a20s/isa-smoke.S'
+      - 'scripts/a20s/ISA-TRANSLATION.md'
       - 'fs/verity/**'
       - 'fs/f2fs/**'
       - 'fs/erofs/**'
