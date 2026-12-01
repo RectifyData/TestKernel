@@ -93,7 +93,7 @@ config A20S_ANDROID_61_UTS_COMPAT
 	depends on ARM64
 	default n
 	help
-	  Report 6.1.0-a20s-compat through uname and the UTS release.
+	  Report 6.1.57-a20s-compat through uname and the UTS release.
 	  The actual source version, LINUX_VERSION_CODE, module vermagic,
 	  and build release remain unchanged. This does not implement
 	  missing kernel features or guarantee Android compatibility.
