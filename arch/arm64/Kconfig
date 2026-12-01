@@ -1016,6 +1016,15 @@ config ARM64_VHE
 
 endmenu
 
+config ARM64_LEGACY_ISA_EMULATION
+	bool "Experimental EL0 scalar LSE and RCpc translation"
+	default n
+	help
+	  Translate selected scalar LSE and RCpc instructions using native
+	  ARMv8.0 load/store exclusives and acquire loads. Intended for
+	  legacy CPUs with newer Android userspace. No new HWCAP bits are
+	  advertised. Disable with a20s.isa=0. Runtime validation required.
+
 config ARM64_MOPS_EMULATION
 	bool "Experimental userspace MOPS forward-copy/fill emulation"
 	default n
