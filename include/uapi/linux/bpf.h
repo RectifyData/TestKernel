@@ -224,6 +224,8 @@ union bpf_attr {
 		__u32		kern_version;	/* checked when prog_type=kprobe */
 		__u32 prog_flags;
 		char prog_name[BPF_OBJ_NAME_LEN];
+		__u32 prog_ifindex;
+		__u32 expected_attach_type;
 	};
 
 	struct { /* anonymous struct used by BPF_OBJ_* commands */
