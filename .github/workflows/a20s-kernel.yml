@@ -14,6 +14,18 @@ on:
       - 'net/netfilter/xt_bpf.c'
       - 'include/uapi/linux/bpf.h'
       - 'init/version.c'
+      - 'include/linux/bpf*.h'
+      - 'kernel/cgroup.c'
+      - 'kernel/sys.c'
+      - 'fs/file.c'
+      - 'fs/fcntl.c'
+      - 'fs/eventpoll.c'
+      - 'include/linux/syscalls.h'
+      - 'include/linux/compat.h'
+      - 'include/uapi/asm-generic/unistd.h'
+      - 'arch/arm64/include/asm/unistd*.h'
+      - 'scripts/a20s/modern-abi-smoke.c'
+      - 'build_kernel.sh'
       - 'init/Kconfig'
       - 'scripts/a20s/bpf-smoke.c'
       - 'arch/arm64/configs/a20s_eur_open_defconfig'
@@ -98,11 +110,17 @@ jobs:
           bash -n artifacts/collect-boot-evidence.sh
           printf '%s\n' "$GITHUB_SHA" > artifacts/source-commit.txt
           cat out/include/config/kernel.release > artifacts/kernel-release.txt
-          if grep -Fxq CONFIG_A20S_ANDROID_54_UTS_COMPAT=y artifacts/kernel.config; then
+          for symbol in sys_close_range sys_epoll_pwait2 compat_sys_epoll_pwait2 sys_pidfd_open sys_pidfd_send_signal cgroup_bpf_query; do
+            grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing linked ABI symbol: $symbol"; exit 1; }
+          done
+          cc -Wall -Wextra -Werror -fsyntax-only scripts/a20s/modern-abi-smoke.c
+          cp scripts/a20s/modern-abi-smoke.c artifacts/
+
+          if grep -Fxq CONFIG_A20S_ANDROID_61_UTS_COMPAT=y artifacts/kernel.config; then
             grep -Eq '^4\.9\.227([.-]|$)' artifacts/kernel-release.txt
             strings out/vmlinux > "$RUNNER_TEMP/kernel-strings.txt"
-            grep -Fxq '5.4.0-a20s-compat' "$RUNNER_TEMP/kernel-strings.txt"
-            printf '%s\n' '5.4.0-a20s-compat' > artifacts/userspace-release.txt
+            grep -Fxq '6.1.0-a20s-compat' "$RUNNER_TEMP/kernel-strings.txt"
+            printf '%s\n' '6.1.0-a20s-compat' > artifacts/userspace-release.txt
           else
             cp artifacts/kernel-release.txt artifacts/userspace-release.txt
           fi
