@@ -11,6 +11,8 @@
 
 #define SVE_VL_BYTES 16
 #define SVE_PL_BYTES 2
+#define SVE_ADDR_MASK 0x00ffffffffffffffUL
+#define SVE_USER_TOP 0x0080000000000000UL
 
 /* Scalar lane arithmetic, modulo the element width; never use kernel NEON. */
 static __uint128_t sve_lanes(u32 op, unsigned int bits, __uint128_t b,
@@ -53,14 +55,18 @@ static int sve_mem(struct pt_regs *regs, u32 insn, bool store)
 		imm -= 512;
 	if (n == 31 && (base & 15))
 		return 1;
-	/* Reject tagged/wrapped addresses rather than guessing tag semantics. */
-	if ((base >> 56) ||
+	/* This device enables TCR_TBI0: strip only the ignored top byte.
+	 * Do not turn upper-half addresses into valid user addresses.
+	 * Invalid addresses fault as memory accesses, not illegal opcodes.
+	 */
+	base &= SVE_ADDR_MASK;
+	if (base >= SVE_USER_TOP ||
 	    (imm < 0 && base < (unsigned long)(-imm * 16)) ||
-	    (imm >= 0 && base > ULONG_MAX - (unsigned long)(imm * 16)))
-		return 1;
+	    (imm >= 0 && (unsigned long)(imm * 16) >= SVE_USER_TOP - base)) {
+		arm64_notify_segfault(regs, base);
+		return 0;
+	}
 	addr = base + (long)imm * 16;
-	if (addr > ULONG_MAX - 15 || ((addr + 15) >> 56))
-		return 1;
 
 	if (store) {
 		preempt_disable();
@@ -69,6 +75,8 @@ static int sve_mem(struct pt_regs *regs, u32 insn, bool store)
 		preempt_enable();
 	}
 	for (i = 0; i < 16; ++i) {
+		if (addr + i >= SVE_USER_TOP)
+			goto fault;
 		if (store) {
 			byte = (u8)(value >> (8 * i));
 			if (put_user(byte, (u8 __user *)(addr + i)))

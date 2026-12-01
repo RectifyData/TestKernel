@@ -2,9 +2,11 @@ name: A20s lightweight regression checks
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, a20s-modern-backports]
     paths:
       - 'arch/arm64/kernel/mops_emu.c'
+      - 'arch/arm64/kernel/sve_emu.c'
+      - 'drivers/android/binder*.c'
       - 'scripts/a20s/test-mops-emu.sh'
       - 'scripts/a20s/collect-boot-evidence.sh'
       - 'scripts/a20s/release-notes.py'

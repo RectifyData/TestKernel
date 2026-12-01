@@ -149,10 +149,18 @@ static void sve_cases(void){
   unsigned long prev=r.pc;r.regs[1]=(unsigned long)src;v[0]=0x42;bad_read=(unsigned long)(src+5);
   assert(!sve_emu_handler(&r,0x85804020)&&v[0]==0x42&&r.pc==prev&&fault==bad_read);
   bad_read=0;assert(!sve_emu_handler(&r,0x85804020)&&v[0]==expected);
-  r.regs[1]=(unsigned long)dst;bad_write=(unsigned long)(dst+4);prev=r.pc;
+  r.regs[1]=(unsigned long)dst;memset(dst,0x77,32);bad_write=(unsigned long)(dst+4);prev=r.pc;
   assert(!sve_emu_handler(&r,0xe5804020)&&r.pc==prev&&fault==bad_write);
+  assert(!memcmp(dst,src,4));for(unsigned i=4;i<32;i++)assert(dst[i]==0x77);
   bad_write=0;assert(!sve_emu_handler(&r,0xe5804020)&&!memcmp(dst,src,16));
-  r.regs[1]=0xff00000000000000UL;assert(sve_emu_handler(&r,0x85804020)==1);
+  /* A20s enables TBI0: tagged pointers access the same low-half address. */
+  r.regs[1]=0xff00000000000000UL|(unsigned long)src;
+  v[0]=0;assert(!sve_emu_handler(&r,0x85804020)&&v[0]==expected);
+  assert(r.regs[1]==(0xff00000000000000UL|(unsigned long)src));
+  r.regs[1]=0x1200000000000000UL|(unsigned long)dst;
+  memset(dst,0x77,32);assert(!sve_emu_handler(&r,0xe5804020)&&!memcmp(dst,src,16));
+  r.regs[1]=0x0080000000000000UL;prev=r.pc;
+  assert(!sve_emu_handler(&r,0x85804020)&&r.pc==prev&&fault==r.regs[1]);
   assert(preempt_depth==0);
   /* Independent assembler encodings for BIC, DUP from SP, DUP immediate and INDEX. */
   v[1]=((__uint128_t)0x123456789abcdef0UL<<64)|0xff00ff00ff00ff00UL;
