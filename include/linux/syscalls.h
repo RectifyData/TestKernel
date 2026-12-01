@@ -656,6 +656,10 @@ asmlinkage long sys_epoll_ctl(int epfd, int op, int fd,
 				struct epoll_event __user *event);
 asmlinkage long sys_epoll_wait(int epfd, struct epoll_event __user *events,
 				int maxevents, int timeout);
+struct epoll_timespec64;
+asmlinkage long sys_epoll_pwait2(int epfd, struct epoll_event __user *events,
+		int maxevents, const struct epoll_timespec64 __user *timeout,
+		const sigset_t __user *sigmask, size_t sigsetsize);
 asmlinkage long sys_epoll_pwait(int epfd, struct epoll_event __user *events,
 				int maxevents, int timeout,
 				const sigset_t __user *sigmask,
