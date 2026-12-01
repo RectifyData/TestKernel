@@ -434,7 +434,7 @@ static ssize_t backing_dev_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
 	struct zram *zram = dev_to_zram(dev);
-	struct file *file = zram->backing_dev;
+	struct file *file;
 	char *p;
 	ssize_t ret;
 
@@ -445,6 +445,7 @@ static ssize_t backing_dev_show(struct device *dev,
 		return 5;
 	}
 
+	file = zram->backing_dev;
 	p = file_path(file, buf, PAGE_SIZE - 1);
 	if (IS_ERR(p)) {
 		ret = PTR_ERR(p);
@@ -515,6 +516,15 @@ static ssize_t backing_dev_store(struct device *dev,
 	}
 
 	nr_pages = i_size_read(inode) >> PAGE_SHIFT;
+#if CONFIG_ZRAM_WRITEBACK_MAX_MIB > 0
+	nr_pages = min_t(unsigned long, nr_pages,
+		((u64)CONFIG_ZRAM_WRITEBACK_MAX_MIB << 20) >> PAGE_SHIFT);
+#endif
+	/* Slot zero is reserved by alloc_block_bdev(). */
+	if (nr_pages < 2) {
+		err = -EINVAL;
+		goto out;
+	}
 	bitmap_sz = BITS_TO_LONGS(nr_pages) * sizeof(long);
 	kmalloc_flags = GFP_KERNEL | __GFP_ZERO;
 	if (bitmap_sz > PAGE_SIZE)

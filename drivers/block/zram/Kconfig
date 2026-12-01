@@ -30,6 +30,17 @@ config ZRAM_WRITEBACK
 
 	 See Documentation/blockdev/zram.txt for more information.
 
+config ZRAM_WRITEBACK_MAX_MIB
+	int "Maximum ZRAM backing storage capacity in MiB (0 = unlimited)"
+	depends on ZRAM_WRITEBACK
+	range 0 65536
+	default 0
+	help
+	  Cap the addressable backing storage of each ZRAM device.
+	  This does not allocate storage, set compressed swap size, or set
+	  a cumulative writeback budget. A backing block device must still
+	  be explicitly configured before initializing ZRAM.
+
 config ZRAM_MEMORY_TRACKING
 	bool "Track zRam block status"
 	depends on ZRAM && DEBUG_FS

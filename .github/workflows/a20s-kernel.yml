@@ -39,6 +39,8 @@ jobs:
           cp out/arch/arm64/boot/{Image,Image.gz,Image.gz-dtb} artifacts/
           cp out/.config artifacts/kernel.config
           cp out/ksu-version.txt artifacts/ksu-version.txt
+          cp scripts/a20s/zram-writeback.sh scripts/a20s/ZRAM-WRITEBACK.md artifacts/
+          sh -n artifacts/zram-writeback.sh
           cp out/kernel-capabilities.json artifacts/kernel-capabilities.json
           gzip -t artifacts/Image.gz
           gzip -dc artifacts/Image.gz | cmp - artifacts/Image
@@ -65,4 +67,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s GSI kernel ${GITHUB_SHA:0:8}" --notes "Raw ARM64 kernel build for Galaxy A20s GSI bring-up. Experimental opt-in partial MOPS and 128-bit SVE/SVE2 emulators; disabled by default; no HWCAP spoofing. No SME. Hardware validation pending. KernelSU-Next v3.4.0-legacy (33294), verified compile flags and linked version tag, initial manager discovery at boot completion. SELinux permissive. SM-A207F/M boot has not been tested. Raw kernel payloads are included. AnyKernel3 is included only if the previous payload identity validates; see installer-status.txt. Raw Image is not a boot.img. Flashing and boot remain untested. Use official 3.4.0 manager build 33294; runtime detection not verified."
+          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s GSI kernel ${GITHUB_SHA:0:8}" --notes "Raw ARM64 kernel build for Galaxy A20s GSI bring-up. ZRAM writeback enabled, capped at 3072 MiB per backing device; explicit dedicated storage required. No automatic partition modifications. Experimental opt-in partial MOPS and 128-bit SVE/SVE2 emulators; disabled by default; no HWCAP spoofing. No SME. Hardware validation pending. KernelSU-Next v3.4.0-legacy (33294), verified compile flags and linked version tag, initial manager discovery at boot completion. SELinux permissive. SM-A207F/M boot has not been tested. Raw kernel payloads are included. AnyKernel3 is included only if the previous payload identity validates; see installer-status.txt. Raw Image is not a boot.img. Flashing and boot remain untested. Use official 3.4.0 manager build 33294; runtime detection not verified."
