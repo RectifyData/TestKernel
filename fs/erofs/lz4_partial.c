@@ -34,6 +34,7 @@
  *	Dependencies
  **************************************/
 #include <linux/kernel.h>
+#include <linux/bug.h>
 #include "lz4_partial.h"
 #include "lz4_partial_defs.h"
 #include <asm/unaligned.h>
