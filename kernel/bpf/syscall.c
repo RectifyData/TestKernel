@@ -1004,7 +1004,7 @@ struct bpf_prog *bpf_prog_get_type(u32 ufd, enum bpf_prog_type type)
 EXPORT_SYMBOL_GPL(bpf_prog_get_type);
 
 /* last field in 'union bpf_attr' used by this command */
-#define	BPF_PROG_LOAD_LAST_FIELD prog_name
+#define	BPF_PROG_LOAD_LAST_FIELD expected_attach_type
 
 static int bpf_prog_load(union bpf_attr *attr)
 {
@@ -1014,8 +1014,16 @@ static int bpf_prog_load(union bpf_attr *attr)
 	char license[128];
 	bool is_gpl;
 
-	if (CHECK_ATTR(BPF_PROG_LOAD) || attr->prog_flags)
+	if (CHECK_ATTR(BPF_PROG_LOAD) || attr->prog_flags || attr->prog_ifindex)
 		return -EINVAL;
+	/* Only accept attach types supported by this verifier and hook set. */
+	if (type == BPF_PROG_TYPE_CGROUP_SKB) {
+		if (attr->expected_attach_type != BPF_CGROUP_INET_INGRESS &&
+		    attr->expected_attach_type != BPF_CGROUP_INET_EGRESS)
+			return -EINVAL;
+	} else if (attr->expected_attach_type) {
+		return -EINVAL;
+	}
 
 	/* copy eBPF program license from user space */
 	if (strncpy_from_user(license, u64_to_ptr(attr->license),
@@ -1026,7 +1034,7 @@ static int bpf_prog_load(union bpf_attr *attr)
 	/* eBPF programs must be GPL compatible to use GPL-ed functions */
 	is_gpl = license_is_gpl_compatible(license);
 
-	if (attr->insn_cnt >= BPF_MAXINSNS)
+	if (!attr->insn_cnt || attr->insn_cnt > BPF_MAXINSNS)
 		return -EINVAL;
 
 	if (type == BPF_PROG_TYPE_KPROBE &&
@@ -1056,6 +1064,7 @@ static int bpf_prog_load(union bpf_attr *attr)
 		goto free_prog_sec;
 
 	prog->len = attr->insn_cnt;
+	prog->aux->expected_attach_type = attr->expected_attach_type;
 
 	err = -EFAULT;
 	if (copy_from_user(prog->insns, u64_to_ptr(attr->insns),
@@ -1154,6 +1163,12 @@ static int bpf_prog_attach(const union bpf_attr *attr)
 		if (IS_ERR(prog))
 			return PTR_ERR(prog);
 
+		/* Zero retains legacy unspecified/ingress compatibility. */
+		if (prog->aux->expected_attach_type &&
+		    prog->aux->expected_attach_type != attr->attach_type) {
+			bpf_prog_put(prog);
+			return -EINVAL;
+		}
 		cgrp = cgroup_get_from_fd(attr->target_fd);
 		if (IS_ERR(cgrp)) {
 			bpf_prog_put(prog);
