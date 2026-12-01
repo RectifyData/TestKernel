@@ -5,6 +5,10 @@
  * a software lock (which would not serialize native userspace atomics).
  */
 #include <linux/init.h>
+#include <linux/bitops.h>
+#include <linux/irqflags.h>
+#include <linux/string.h>
+#include <asm/debug-monitors.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/sched.h>
@@ -22,7 +26,8 @@
 
 /* All variants use acquire/release exclusives and a full barrier: stronger
  * ordering than relaxed, acquire-only, release-only or RCpc is intentional.
- * One attempt per trap; on monitor contention retry the original PC in EL0.
+ * Make bounded exclusive attempts without interruption, then retry EL0.
+ * Keep the saved old value separate from the computed store operand.
  * Faultable accesses use the same uaccess/extable pattern as asm/futex.h.
  * The handler holds mmap_sem and disables page faults during the access.
  * Resolve demand paging/COW outside the fault-disabled section and retry.
@@ -74,6 +79,7 @@
 	uaccess_enable();                                         \
 	asm volatile(                                             \
 	"1: ldar" suffix " %" reg "[old], [%[addr]]\n"              \
+	"dmb ish\n"                                              \
 	"2:\n"                                                    \
 	".pushsection .fixup,\"ax\"\n"                             \
 	".align 2\n"                                              \
@@ -92,11 +98,19 @@ static unsigned long isa_reg(const struct pt_regs *regs, unsigned int r)
 	return r == 31 ? 0 : regs->regs[r];
 }
 
+/* Only one successful trace per instruction family/width in secilc.
+ * Do not log user memory contents; this is an early boot diagnostic.
+ */
+static DECLARE_BITMAP(secilc_seen, 72);
+
 static int isa_emu_handler(struct pt_regs *regs, u32 insn)
 {
 	unsigned int size = 1U << (insn >> 30);
 	unsigned int rn = (insn >> 5) & 31, rs = (insn >> 16) & 31;
-	unsigned int rt = insn & 31, dst = rt, op = 0, attempt;
+	unsigned int rt = insn & 31, dst = rt, op = 0, attempt, retry;
+	unsigned long irqflags;
+	unsigned int trace_bit;
+	bool trace_secilc = !strcmp(current->comm, "secilc");
 	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma;
 	unsigned long required;
@@ -159,21 +173,28 @@ static int isa_emu_handler(struct pt_regs *regs, u32 insn)
 		}
 		status = 0;
 		pagefault_disable();
-		if (rcpc) {
-			switch (size) {
-			case 1: RCPC_LOAD("w", "b"); break;
-			case 2: RCPC_LOAD("w", "h"); break;
-			case 4: RCPC_LOAD("w", ""); break;
-			case 8: RCPC_LOAD("x", ""); break;
+		/* No interrupt or migration may split an exclusive pair. */
+		local_irq_save(irqflags);
+		for (retry = 0; retry < 8; ++retry) {
+			if (rcpc) {
+				switch (size) {
+				case 1: RCPC_LOAD("w", "b"); break;
+				case 2: RCPC_LOAD("w", "h"); break;
+				case 4: RCPC_LOAD("w", ""); break;
+				case 8: RCPC_LOAD("x", ""); break;
+				}
+			} else {
+				switch (size) {
+				case 1: LSE_DISPATCH("w", "b"); break;
+				case 2: LSE_DISPATCH("w", "h"); break;
+				case 4: LSE_DISPATCH("w", ""); break;
+				case 8: LSE_DISPATCH("x", ""); break;
+				}
 			}
-		} else {
-			switch (size) {
-			case 1: LSE_DISPATCH("w", "b"); break;
-			case 2: LSE_DISPATCH("w", "h"); break;
-			case 4: LSE_DISPATCH("w", ""); break;
-			case 8: LSE_DISPATCH("x", ""); break;
-			}
+			if (status <= 0)
+				break;
 		}
+		local_irq_restore(irqflags);
 		pagefault_enable();
 		if (status != -EFAULT || attempt != 0)
 			break;
@@ -192,9 +213,19 @@ static int isa_emu_handler(struct pt_regs *regs, u32 insn)
 		return 0; /* no register/PC change on failed exclusive store */
 	if (dst != 31)
 		regs->regs[dst] = old & mask;
+	if (trace_secilc) {
+		trace_bit = (rcpc ? 17 : op) * 4 + (insn >> 30);
+		if (!test_and_set_bit(trace_bit, secilc_seen))
+			pr_info("A20S ISA secilc: completed opcode=%08x size=%u pc=%016lx\n",
+				insn, size, (unsigned long)regs->pc);
+	}
 	regs->pc += 4;
+	user_fastforward_single_step(current);
 	return 0;
 fault:
+	if (trace_secilc || is_global_init(current))
+		pr_warn_ratelimited("A20S ISA fault: %s[%d] opcode=%08x addr=%016lx status=%d\n",
+			current->comm, task_pid_nr(current), insn, addr, status);
 	arm64_notify_segfault(regs, addr);
 	return 0;
 }
