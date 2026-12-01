@@ -6,7 +6,7 @@
  */
 #include "compress.h"
 #include <linux/module.h>
-#include <linux/lz4.h>
+#include "lz4_partial.h"
 
 #ifndef LZ4_DISTANCE_MAX	/* history window size */
 #define LZ4_DISTANCE_MAX 65535	/* set to maximum value by default */
@@ -165,7 +165,7 @@ static int z_erofs_lz4_decompress(struct z_erofs_decompress_req *rq, u8 *out,
 		}
 	}
 
-	ret = LZ4_decompress_safe_partial(src + inputmargin, out,
+	ret = erofs_lz4_decompress_safe_partial(src + inputmargin, out,
 					  inlen, rq->outputsize,
 					  rq->outputsize);
 	if (ret < 0) {
