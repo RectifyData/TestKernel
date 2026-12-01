@@ -299,8 +299,7 @@ static ssize_t idle_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t len)
 {
 	struct zram *zram = dev_to_zram(dev);
-	unsigned long nr_pages = zram->disksize >> PAGE_SHIFT;
-	int index;
+	unsigned long nr_pages, index;
 	char mode_buf[8];
 	ssize_t sz;
 
@@ -321,6 +320,7 @@ static ssize_t idle_store(struct device *dev,
 		return -EINVAL;
 	}
 
+	nr_pages = zram->disksize >> PAGE_SHIFT;
 	for (index = 0; index < nr_pages; index++) {
 		/*
 		 * Do not mark ZRAM_UNDER_WB slot as ZRAM_IDLE to close race.
@@ -428,6 +428,7 @@ static void reset_bdev(struct zram *zram)
 
 	kvfree(zram->bitmap);
 	zram->bitmap = NULL;
+	zram->nr_pages = 0;
 }
 
 static ssize_t backing_dev_show(struct device *dev,
@@ -645,11 +646,12 @@ static ssize_t writeback_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t len)
 {
 	struct zram *zram = dev_to_zram(dev);
-	unsigned long nr_pages = zram->disksize >> PAGE_SHIFT;
+	unsigned long nr_pages;
 	unsigned long index;
 	struct bio bio;
 	struct page *page;
-	ssize_t ret, sz;
+	ssize_t ret, sz, first_error = 0;
+	const unsigned long budget_pages = 1UL << (PAGE_SHIFT - 12);
 	char mode_buf[8];
 	int mode = -1;
 	unsigned long blk_idx = 0;
@@ -681,6 +683,7 @@ static ssize_t writeback_store(struct device *dev,
 		goto release_init_lock;
 	}
 
+	nr_pages = zram->disksize >> PAGE_SHIFT;
 	page = alloc_page(GFP_KERNEL);
 	if (!page) {
 		ret = -ENOMEM;
@@ -694,18 +697,10 @@ static ssize_t writeback_store(struct device *dev,
 		bvec.bv_len = PAGE_SIZE;
 		bvec.bv_offset = 0;
 
-		spin_lock(&zram->wb_limit_lock);
-		if (zram->wb_limit_enable && !zram->bd_wb_limit) {
-			spin_unlock(&zram->wb_limit_lock);
-			ret = -EIO;
-			break;
-		}
-		spin_unlock(&zram->wb_limit_lock);
-
 		if (!blk_idx) {
 			blk_idx = alloc_block_bdev(zram);
 			if (!blk_idx) {
-				ret = -ENOSPC;
+				first_error = first_error ?: -ENOSPC;
 				break;
 			}
 		}
@@ -734,12 +729,29 @@ static ssize_t writeback_store(struct device *dev,
 		zram_set_flag(zram, index, ZRAM_IDLE);
 		zram_slot_unlock(zram, index);
 		if (zram_bvec_read(zram, &bvec, index, 0, NULL)) {
+			first_error = first_error ?: -EIO;
 			zram_slot_lock(zram, index);
 			zram_clear_flag(zram, index, ZRAM_UNDER_WB);
 			zram_clear_flag(zram, index, ZRAM_IDLE);
 			zram_slot_unlock(zram, index);
 			continue;
 		}
+
+		/* Charge attempted writes before I/O, even if a slot changes. */
+		spin_lock(&zram->wb_limit_lock);
+		if (zram->wb_limit_enable &&
+		    zram->bd_wb_limit < budget_pages) {
+			spin_unlock(&zram->wb_limit_lock);
+			zram_slot_lock(zram, index);
+			zram_clear_flag(zram, index, ZRAM_UNDER_WB);
+			zram_clear_flag(zram, index, ZRAM_IDLE);
+			zram_slot_unlock(zram, index);
+			first_error = first_error ?: -EIO;
+			break;
+		}
+		if (zram->wb_limit_enable)
+			zram->bd_wb_limit -= budget_pages;
+		spin_unlock(&zram->wb_limit_lock);
 
 		bio_init(&bio);
 
@@ -757,6 +769,7 @@ static ssize_t writeback_store(struct device *dev,
 		 */
 		ret = submit_bio_wait(&bio);
 		if (ret) {
+			first_error = first_error ?: ret;
 			zram_slot_lock(zram, index);
 			zram_clear_flag(zram, index, ZRAM_UNDER_WB);
 			zram_clear_flag(zram, index, ZRAM_IDLE);
@@ -788,17 +801,13 @@ static ssize_t writeback_store(struct device *dev,
 		zram_set_element(zram, index, blk_idx);
 		blk_idx = 0;
 		atomic64_inc(&zram->stats.pages_stored);
-		spin_lock(&zram->wb_limit_lock);
-		if (zram->wb_limit_enable && zram->bd_wb_limit > 0)
-			zram->bd_wb_limit -=  1UL << (PAGE_SHIFT - 12);
-		spin_unlock(&zram->wb_limit_lock);
 next:
 		zram_slot_unlock(zram, index);
 	}
 
 	if (blk_idx)
 		free_block_bdev(zram, blk_idx);
-	ret = len;
+	ret = first_error ? first_error : (ssize_t)len;
 	__free_page(page);
 release_init_lock:
 	up_read(&zram->init_lock);
@@ -1723,6 +1732,7 @@ static void zram_reset_device(struct zram *zram)
 	zram->limit_pages = 0;
 
 	if (!init_done(zram)) {
+		reset_bdev(zram);
 		up_write(&zram->init_lock);
 		return;
 	}
@@ -1734,12 +1744,13 @@ static void zram_reset_device(struct zram *zram)
 	set_capacity(zram->disk, 0);
 	part_stat_set_all(&zram->disk->part0, 0);
 
-	up_write(&zram->init_lock);
-	/* I/O operation under all of CPU are done so let's free */
+	/* Device is claimed and pending I/O flushed by reset/removal.
+	 * Exclude sysfs reinitialization until resources are released. */
 	zram_meta_free(zram, disksize);
 	memset(&zram->stats, 0, sizeof(zram->stats));
 	zcomp_destroy(comp);
 	reset_bdev(zram);
+	up_write(&zram->init_lock);
 }
 
 static ssize_t disksize_store(struct device *dev,
@@ -1827,11 +1838,11 @@ static ssize_t reset_store(struct device *dev,
 	fsync_bdev(bdev);
 	zram_reset_device(zram);
 	revalidate_disk(zram->disk);
-	bdput(bdev);
 
 	mutex_lock(&bdev->bd_mutex);
 	zram->claim = false;
 	mutex_unlock(&bdev->bd_mutex);
+	bdput(bdev);
 
 	return len;
 }

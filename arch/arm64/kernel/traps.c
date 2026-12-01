@@ -460,7 +460,7 @@ static void force_signal_inject(int signal, int code, struct pt_regs *regs,
 	info.si_signo = signal;
 	info.si_errno = 0;
 	info.si_code  = code;
-	info.si_addr  = pc;
+	info.si_addr  = signal == SIGSEGV ? (void __user *)address : pc;
 
 	arm64_notify_die(desc, regs, &info, 0);
 }
@@ -471,9 +471,11 @@ static void force_signal_inject(int signal, int code, struct pt_regs *regs,
 void arm64_notify_segfault(struct pt_regs *regs, unsigned long addr)
 {
 	int code;
+	struct vm_area_struct *vma;
 
 	down_read(&current->mm->mmap_sem);
-	if (find_vma(current->mm, addr) == NULL)
+	vma = find_vma(current->mm, addr);
+	if (!vma || addr < vma->vm_start)
 		code = SEGV_MAPERR;
 	else
 		code = SEGV_ACCERR;

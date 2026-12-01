@@ -54,6 +54,18 @@ jobs:
           done
           printf '%s\n' "ZRAM writeback linked; backing capacity cap: 3072 MiB; physical backing storage and runtime untested." > artifacts/zram-verification.txt
           cp out/kernel-capabilities.json artifacts/kernel-capabilities.json
+          cp scripts/a20s/collect-boot-evidence.sh scripts/a20s/BOOT-EVIDENCE.md artifacts/
+          bash -n artifacts/collect-boot-evidence.sh
+          printf '%s\n' "$GITHUB_SHA" > artifacts/source-commit.txt
+          cat out/include/config/kernel.release > artifacts/kernel-release.txt
+          mkdir artifacts/device-tree
+          cp arch/arm64/boot/dts/qcom/sdm450-pmi632.dts arch/arm64/boot/dts/qcom/sdm450-pmi632-mtp-s3-S86117AA1.dts artifacts/device-tree/
+          for f in out/arch/arm64/boot/dts/qcom/sdm450-pmi632.dtb out/arch/arm64/boot/dts/qcom/sdm450-pmi632-mtp-s3-S86117AA1.dtbo; do
+            if [ -s "$f" ]; then cp "$f" artifacts/device-tree/; fi
+          done
+          (cd artifacts/device-tree && sha256sum * > SHA256SUMS)
+          tar -czf artifacts/device-tree.tar.gz -C artifacts device-tree
+          rm -r artifacts/device-tree
           gzip -t artifacts/Image.gz
           gzip -dc artifacts/Image.gz | cmp - artifacts/Image
           test -s artifacts/Image.gz-dtb

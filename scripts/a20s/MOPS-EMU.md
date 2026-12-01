@@ -37,8 +37,8 @@ https://www.scs.stanford.edu/~zyedidia/arm64/cpyp.html
 https://www.scs.stanford.edu/~zyedidia/arm64/sveindex.html
 https://www.kernel.org/doc/html/latest/arch/arm64/sve.html
 
-MOPS accepts TBI0 user pointer tags, rejects upper-half or overflowing
-ranges, and preserves the original tags. The disabled SVE handler still
+MOPS accepts TBI0 user pointer tags, signals invalid canonical addresses,
+and preserves the original tags. Forward accesses retain progress on faults. The disabled SVE handler still
 rejects tagged addresses. Whole-vector loads commit
 only after successful reads; stores preserve byte-wise fault behavior.
 

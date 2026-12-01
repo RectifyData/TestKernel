@@ -194,11 +194,12 @@ int main(void){
   assert(!mops_handler(&r,0x19010440));assert(r.regs[2]==0&&r.pc==4);
   r.pstate=PSR_MODE32_BIT;assert(mops_handler(&r,0x19010440)==1);r.pstate=1;assert(mops_handler(&r,0x19010440)==1);r.pstate=0;
   assert(mops_handler(&r,0x1dc10440)==1);assert(mops_handler(&r,0x19010441)==1);assert(mops_handler(&r,0x19c1c440)==1);
-  assert(mops_handler(&r,0x19410440)==1);r.regs[0]=ULONG_MAX-1;r.regs[2]=64;assert(mops_handler(&r,0x19010440)==1);
+  assert(mops_handler(&r,0x19410440)==1);r.regs[0]=ULONG_MAX-1;r.regs[2]=64;{unsigned long pc=r.pc;assert(!mops_handler(&r,0x19010440)&&r.pc==pc&&fault==((ULONG_MAX-1)&MOPS_ADDR_MASK));}
   assert(mops_enabled);assert(mops_setup(NULL)==-EINVAL);
   assert(!mops_setup("0")&&!mops_enabled);assert(!mops_init()&&registered==0);
   assert(!mops_setup("1")&&mops_enabled);assert(!mops_init()&&registered==9);
-  r.regs[0]=0xab80000000000100UL;r.regs[2]=1;assert(mops_handler(&r,0x1d010440)==1);
+  r.regs[0]=0xab80000000000100UL;r.regs[2]=1;{unsigned long pc=r.pc;assert(!mops_handler(&r,0x1d010440)&&r.pc==pc&&fault==0x0080000000000100UL);}
+  {struct pt_regs q={0};q.regs[0]=ULONG_MAX;q.regs[1]=ULONG_MAX;q.regs[2]=0;sequence(&q,0x19010440,0x19410440,0x19810440);}
   /* All 108 FEAT_MOPS encodings: 16 hints * 3 stages * 2 copy
    * families, plus 4 hints * 3 SET stages. Check hook routing too. */
   for(unsigned family=0;family<3;family++){

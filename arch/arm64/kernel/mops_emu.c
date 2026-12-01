@@ -74,16 +74,27 @@ static int mops_handler(struct pt_regs *regs, u32 insn)
 	/* Reject upper-half addresses and any range crossing the canonical
 	 * lower-half boundary. get_user/put_user additionally enforce TASK_SIZE.
 	 */
-	if (dst >= MOPS_USER_TOP || (!fill && src >= MOPS_USER_TOP))
-		return 1;
+
+	/* A zero-length operation must not dereference either pointer. */
+	if (remaining && dst >= MOPS_USER_TOP) {
+		arm64_notify_segfault(regs, dst);
+		return 0;
+	}
+	if (remaining && !fill && src >= MOPS_USER_TOP) {
+		arm64_notify_segfault(regs, src);
+		return 0;
+	}
 
 	/* CPYP prepares direction and end pointers without touching memory.
 	 * This avoids a partially completed reverse prologue on fault/retry.
 	 */
 	if (move && !stage) {
+
 		if (remaining && (remaining >= MOPS_USER_TOP - dst ||
-				  remaining >= MOPS_USER_TOP - src))
-			return 1;
+				  remaining >= MOPS_USER_TOP - src)) {
+			arm64_notify_segfault(regs, MOPS_USER_TOP);
+			return 0;
+		}
 		backward = dst > src && dst - src < remaining;
 		regs->regs[n] = remaining;
 		if (backward) {
@@ -96,10 +107,14 @@ static int mops_handler(struct pt_regs *regs, u32 insn)
 		return 0;
 	}
 	backward = move && (regs->pstate & PSR_N_BIT);
-	if (remaining && (backward ? (dst < remaining || src < remaining) :
-			  (remaining >= MOPS_USER_TOP - dst ||
-			   (!fill && remaining >= MOPS_USER_TOP - src))))
-		return 1;
+
+	/* Forward accesses fault at the first failing byte, preserving progress.
+	 * Backward end pointers must not underflow.
+	 */
+	if (remaining && backward && (dst < remaining || src < remaining)) {
+		arm64_notify_segfault(regs, 0);
+		return 0;
+	}
 
 	if (stage == 0)
 		todo = min(remaining, PAGE_SIZE - (dst & ~PAGE_MASK));
@@ -119,11 +134,13 @@ static int mops_handler(struct pt_regs *regs, u32 insn)
 	while (done < todo) {
 		unsigned long read_addr = backward ? src - 1 : src;
 		unsigned long write_addr = backward ? dst - 1 : dst;
-		if (!fill && get_user(value, (u8 __user *)read_addr)) {
+		if (!fill && (read_addr >= MOPS_USER_TOP ||
+		    get_user(value, (u8 __user *)read_addr))) {
 			arm64_notify_segfault(regs, read_addr);
 			return 0;
 		}
-		if (put_user(value, (u8 __user *)write_addr)) {
+		if (write_addr >= MOPS_USER_TOP ||
+		    put_user(value, (u8 __user *)write_addr)) {
 			arm64_notify_segfault(regs, write_addr);
 			return 0;
 		}
