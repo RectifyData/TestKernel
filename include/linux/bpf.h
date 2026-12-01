@@ -200,6 +200,7 @@ struct bpf_prog_type_list {
 
 struct bpf_prog_aux {
 	u32 id;
+	u32 expected_attach_type;
 	char name[BPF_OBJ_NAME_LEN];
 	atomic_t refcnt;
 	u32 used_map_cnt;
