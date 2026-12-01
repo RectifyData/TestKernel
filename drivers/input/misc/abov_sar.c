@@ -1297,8 +1297,9 @@ static int abov_fw_update(bool force)
 	const struct firmware *fw = NULL;
 	char fw_name[32] = {0};
 
-	strlcpy(fw_name, this->board->fw_name, NAME_MAX);
-	strlcat(fw_name, ".BIN", NAME_MAX);
+	if (strlcpy(fw_name, this->board->fw_name, sizeof(fw_name)) >= sizeof(fw_name) ||
+	    strlcat(fw_name, ".BIN", sizeof(fw_name)) >= sizeof(fw_name))
+		return -ENAMETOOLONG;
 	rc = request_firmware(&fw, fw_name, this->pdev);
 	if (rc < 0) {
 		LOG_INFO("Request firmware failed - %s (%d)\n",
@@ -1310,6 +1311,13 @@ static int abov_fw_update(bool force)
 	    read_register(this, ABOV_VERSION_REG, &fw_version);
 	    read_register(this, ABOV_MODELNO_REG, &fw_modelno);
     }
+
+	/* Reject truncated, unaligned or address-wrapping images before erase. */
+	if (fw->size <= 32 || (fw->size - 32) % 32 ||
+	    fw->size - 32 > 0x10000 - 0x800) {
+		rc = -EINVAL;
+		goto rel_fw;
+	}
 
 	fw_file_modeno = fw->data[1];
 	fw_file_version = fw->data[5];

@@ -5,6 +5,7 @@ on:
     branches: [a20s-modern-backports]
     paths:
       - 'drivers/android/**'
+      - 'drivers/input/misc/abov_sar*.c'
       - 'arch/arm64/kernel/*_emu.c'
       - 'arch/arm64/kernel/traps.c'
       - 'scripts/a20s/isa-smoke.S'
