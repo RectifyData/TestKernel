@@ -9,6 +9,12 @@ on:
       - 'fs/verity/**'
       - 'fs/f2fs/**'
       - 'fs/erofs/**'
+      - 'kernel/bpf/**'
+      - 'net/core/filter.c'
+      - 'net/netfilter/xt_bpf.c'
+      - 'include/uapi/linux/bpf.h'
+      - 'scripts/a20s/bpf-smoke.c'
+      - 'arch/arm64/configs/a20s_eur_open_defconfig'
       - '.github/workflows/a20s-kernel.yml'
 
 concurrency:
@@ -111,7 +117,13 @@ jobs:
           for symbol in bpf_lru_init htab_lru_ops htab_lru_percpu_ops erofs_fs_type erofs_lz4_decompress_safe_partial; do
             grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing staged backport symbol: $symbol"; exit 1; }
           done
-          printf '%s\n' 'EROFS and LRU code linked; cpuset enabled. Map freeze included in source; runtime untested. fs-verity not enabled.' > artifacts/backport-verification.txt
+          for setting in CONFIG_BPF=y CONFIG_BPF_SYSCALL=y CONFIG_BPF_JIT=y CONFIG_CGROUP_BPF=y CONFIG_NETFILTER_XT_MATCH_BPF=y CONFIG_NET_CLS_BPF=y CONFIG_NET_CLS_ACT=y CONFIG_NET_ACT_BPF=y CONFIG_NET_SCH_INGRESS=y; do
+            grep -Fxq "$setting" artifacts/kernel.config || { echo "Missing networking capability: $setting"; exit 1; }
+          done
+          for symbol in bpf_skb_load_bytes_relative bpf_get_socket_cookie bpf_get_socket_uid bpf_prog_get_type_path; do
+            grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing linked BPF symbol: $symbol"; exit 1; }
+          done
+          printf '%s\n' 'EROFS and LRU code linked; cpuset enabled. Required BPF networking config and helper symbols checked. BPF runtime untested. fs-verity not enabled.' > artifacts/backport-verification.txt
           cp scripts/a20s/{BACKPORTS,CGROUP-BACKPORT,FSVERITY-BACKPORT,BPF-FREEZE,MANUAL-BUILD}.md artifacts/
           cp scripts/a20s/bpf-smoke.c artifacts/
       - name: Attempt verified AnyKernel3 repack
