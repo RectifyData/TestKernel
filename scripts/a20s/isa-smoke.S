@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /* Standalone AArch64 ELF; raw opcodes work with the old assembler.
- * Exit 0 = pass, 1..8 = failed case. No Android libc dependency.
+ * Exit 0 = pass, 1..13 = failed case. No Android libc dependency.
  * Run only on booted hardware or an AArch64 test userspace.
  */
 .text
@@ -72,6 +72,52 @@ _start:
     b.ne fail
     mov x4, #8
     .inst 0xf8bfc01f // ldapr xzr, [x0]
+    // Narrow compare uses only the low byte and returns zero-extended old.
+    mov x4, #9
+    mov x3, #0x5508
+    str x3, [x0]
+    mov w1, #0xff08
+    mov w2, #0x99
+    .inst 0x08e1fc02 // casalb w1, w2, [x0]
+    cmp x1, #8
+    b.ne fail
+    ldr x3, [x0]
+    mov x5, #0x5599
+    cmp x3, x5
+    b.ne fail
+    // Halfword compare failure must not overwrite neighbouring bytes.
+    mov x4, #10
+    mov w1, #0x1234
+    mov w2, #0
+    .inst 0x48e1fc02 // casalh w1, w2, [x0]
+    cmp x1, x5
+    b.ne fail
+    ldr x3, [x0]
+    cmp x3, x5
+    b.ne fail
+    // Same source/result register: use original input before writing result.
+    mov x4, #11
+    mov x1, #7
+    .inst 0xf8e18001 // swpal x1, x1, [x0]
+    cmp x1, x5
+    b.ne fail
+    ldr x3, [x0]
+    cmp x3, #7
+    b.ne fail
+    // Destination XZR discards result, never writes SP.
+    mov x4, #12
+    mov x1, #2
+    .inst 0xf8e1001f // ldaddal x1, xzr, [x0]
+    .inst 0xf8ff0002 // ldaddal xzr, x2, [x0]
+    cmp x2, #9
+    b.ne fail
+    cmp x0, sp
+    b.ne fail
+    // Address register is also destination.
+    mov x4, #13
+    .inst 0xf8bfc000 // ldapr x0, [x0]
+    cmp x0, #9
+    b.ne fail
     mov x0, #0
     b done
 fail:
