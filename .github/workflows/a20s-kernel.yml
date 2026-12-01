@@ -160,33 +160,25 @@ jobs:
           cp scripts/a20s/{BACKPORTS,CGROUP-BACKPORT,FSVERITY-BACKPORT,BPF-FREEZE,MANUAL-BUILD}.md artifacts/
           cc -Wall -Wextra -Werror -fsyntax-only scripts/a20s/bpf-smoke.c
           cp scripts/a20s/bpf-smoke.c artifacts/
-      - name: Attempt verified AnyKernel3 repack
-        if: github.ref == 'refs/heads/main'
+      - name: Generate verified AnyKernel3 installer
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/a20s-ak3-template"
-          if gh release download a20s-kernel-46301253239-1 --pattern A20s-KSU-3.4.0-AnyKernel3.zip --dir "$RUNNER_TEMP/a20s-ak3-template" &&
-             python3 scripts/a20s/repack-anykernel.py "$RUNNER_TEMP/a20s-ak3-template/A20s-KSU-3.4.0-AnyKernel3.zip" artifacts; then
-            echo "Verified AnyKernel3 installer generated; device boot untested." > artifacts/installer-status.txt
-          else
-            rm -f artifacts/A20s-KSU-3.4.0-AnyKernel3.zip
-            echo "Installer withheld: previous template kernel identity did not validate. Raw build only; do not flash raw Image as boot.img." > artifacts/installer-status.txt
-          fi
+          gh release download a20s-kernel-46301253239-1 --pattern A20s-KSU-3.4.0-AnyKernel3.zip --dir "$RUNNER_TEMP/a20s-ak3-template"
+          python3 scripts/a20s/repack-anykernel.py "$RUNNER_TEMP/a20s-ak3-template/A20s-KSU-3.4.0-AnyKernel3.zip" artifacts
+          test -s artifacts/A20s-KSU-3.4.0-AnyKernel3.zip
+          unzip -tq artifacts/A20s-KSU-3.4.0-AnyKernel3.zip
+          echo "Checksum-pinned AnyKernel3 template repacked; physical device boot untested. Experimental builds are not stable releases." > artifacts/installer-status.txt
           cd artifacts
-          sha256sum * > SHA256SUMS
-      - name: Withhold experimental installer
-        if: github.ref != 'refs/heads/main'
-        run: |
-          printf '%s\n' 'Experimental build-check only; no flashable installer. Do not flash raw images.' > artifacts/installer-status.txt
-          cd artifacts
+          rm -f SHA256SUMS
           sha256sum * > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: A20s-kernel
           path: artifacts/
       - name: Publish kernel prerelease
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/a20s-modern-backports'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
