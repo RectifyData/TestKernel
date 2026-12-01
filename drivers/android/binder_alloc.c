@@ -361,6 +361,7 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 	void __user *has_page_addr;
 	void __user *end_page_addr;
 	size_t size, data_offsets_size;
+	size_t aligned_data, aligned_offsets, aligned_extra;
 	int ret;
 
 	if (alloc->vma == NULL) {
@@ -369,35 +370,25 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 		return ERR_PTR(-ESRCH);
 	}
 
-	data_offsets_size = ALIGN(data_size, sizeof(void *)) +
-		ALIGN(offsets_size, sizeof(void *));
-
-	if (data_offsets_size < data_size || data_offsets_size < offsets_size) {
-		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC,
-				"%d: got transaction with invalid size %zd-%zd\n",
-				alloc->pid, data_size, offsets_size);
+	/* Check each alignment and addition before charging async space. */
+	aligned_data = ALIGN(data_size, sizeof(void *));
+	aligned_offsets = ALIGN(offsets_size, sizeof(void *));
+	aligned_extra = ALIGN(extra_buffers_size, sizeof(void *));
+	if (aligned_data < data_size || aligned_offsets < offsets_size ||
+	    aligned_extra < extra_buffers_size ||
+	    aligned_data > SIZE_MAX - aligned_offsets)
 		return ERR_PTR(-EINVAL);
-	}
-	size = data_offsets_size + ALIGN(extra_buffers_size, sizeof(void *));
-	if (size < data_offsets_size || size < extra_buffers_size) {
-		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC,
-				"%d: got transaction with invalid extra_buffers_size %zd\n",
-				alloc->pid, extra_buffers_size);
+	data_offsets_size = aligned_data + aligned_offsets;
+	if (data_offsets_size > SIZE_MAX - aligned_extra)
 		return ERR_PTR(-EINVAL);
-	}
-	if (is_async &&
-	    alloc->free_async_space < size + sizeof(struct binder_buffer)) {
-		//binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC,
-		//		"%d: binder_alloc_buf size %zd failed, no async space left\n",
-		//		alloc->pid, size);
-		pr_info("%d: binder_alloc_buf size %zd(%zd) failed, no async space left\n",
-				alloc->pid, size, alloc->free_async_space);
+	size = data_offsets_size + aligned_extra;
 
-		return ERR_PTR(-ENOSPC);
-	}
-
-	/* Pad 0-size buffers so they get assigned unique addresses */
+	/* Zero-length transactions still occupy a uniquely addressed buffer. */
 	size = max(size, sizeof(void *));
+	if (is_async &&
+	    (alloc->free_async_space < sizeof(struct binder_buffer) ||
+	     size > alloc->free_async_space - sizeof(struct binder_buffer)))
+		return ERR_PTR(-ENOSPC);
 
 	while (n) {
 		buffer = rb_entry(n, struct binder_buffer, rb_node);
@@ -631,7 +622,8 @@ static void binder_free_buf_locked(struct binder_alloc *alloc,
 	BUG_ON(buffer->user_data > alloc->buffer + alloc->buffer_size);
 
 	if (buffer->async_transaction) {
-		alloc->free_async_space += size + sizeof(struct binder_buffer);
+		/* Refund the actual extent, including zero-length padding. */
+		alloc->free_async_space += buffer_size + sizeof(struct binder_buffer);
 		if (alloc->free_async_space >= alloc->buffer_size / 10)
 			alloc->oneway_spam_detected = false;
 
