@@ -75,6 +75,8 @@ enum bpf_cmd {
 	BPF_OBJ_GET,
 	BPF_PROG_ATTACH,
 	BPF_PROG_DETACH,
+	/* Preserve upstream ABI numbering; commands 10-21 are not yet ported. */
+	BPF_MAP_FREEZE = 22,
 };
 
 enum bpf_map_type {

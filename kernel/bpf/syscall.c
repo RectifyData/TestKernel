@@ -180,6 +180,7 @@ static void bpf_map_show_fdinfo(struct seq_file *m, struct file *filp)
 		   map->max_entries,
 		   map->map_flags);
 	seq_printf(m, "map_name:\t%s\n", map->name);
+	seq_printf(m, "frozen:\t%u\n", READ_ONCE(map->frozen));
 }
 #endif
 
@@ -282,6 +283,8 @@ static int map_create(union bpf_attr *attr)
 
 	atomic_set(&map->refcnt, 1);
 	atomic_set(&map->usercnt, 1);
+	mutex_init(&map->freeze_mutex);
+	map->frozen = false;
 
 	err = security_bpf_map_alloc(map);
 	if (err)
@@ -495,6 +498,15 @@ static int map_update_elem(union bpf_attr *attr)
 	if (copy_from_user(value, uvalue, value_size) != 0)
 		goto free_value;
 
+	/* Serialize userspace mutation with BPF_MAP_FREEZE. Never hold
+	 * the mutex while copying userspace memory or with preemption off.
+	 */
+	mutex_lock(&map->freeze_mutex);
+	if (map->frozen) {
+		err = -EPERM;
+		goto unlock;
+	}
+
 	/* must increment bpf_prog_active to avoid kprobe+bpf triggering from
 	 * inside bpf map update or delete otherwise deadlocks are possible
 	 */
@@ -519,6 +531,8 @@ static int map_update_elem(union bpf_attr *attr)
 	}
 	__this_cpu_dec(bpf_prog_active);
 	preempt_enable();
+unlock:
+	mutex_unlock(&map->freeze_mutex);
 
 free_value:
 	kfree(value);
@@ -562,6 +576,11 @@ static int map_delete_elem(union bpf_attr *attr)
 	if (copy_from_user(key, ukey, map->key_size) != 0)
 		goto free_key;
 
+	mutex_lock(&map->freeze_mutex);
+	if (map->frozen) {
+		err = -EPERM;
+		goto unlock;
+	}
 	preempt_disable();
 	__this_cpu_inc(bpf_prog_active);
 	rcu_read_lock();
@@ -569,10 +588,44 @@ static int map_delete_elem(union bpf_attr *attr)
 	rcu_read_unlock();
 	__this_cpu_dec(bpf_prog_active);
 	preempt_enable();
+unlock:
+	mutex_unlock(&map->freeze_mutex);
 
 free_key:
 	kfree(key);
 err_put:
+	fdput(f);
+	return err;
+}
+
+/* Syscall-side freeze, independent of later program-side readonly flags.
+ * The ABI number and reserved-field checks match the upstream operation.
+ */
+#define BPF_MAP_FREEZE_LAST_FIELD map_fd
+static int map_freeze(const union bpf_attr *attr)
+{
+	struct bpf_map *map;
+	struct fd f;
+	int err = 0;
+
+	if (CHECK_ATTR(BPF_MAP_FREEZE))
+		return -EINVAL;
+	f = fdget(attr->map_fd);
+	map = __bpf_map_get(f);
+	if (IS_ERR(map))
+		return PTR_ERR(map);
+	if (!capable(CAP_SYS_ADMIN) || !(f.file->f_mode & FMODE_CAN_WRITE)) {
+		err = -EPERM;
+		goto out;
+	}
+
+	mutex_lock(&map->freeze_mutex);
+	if (map->frozen)
+		err = -EBUSY;
+	else
+		WRITE_ONCE(map->frozen, true);
+	mutex_unlock(&map->freeze_mutex);
+out:
 	fdput(f);
 	return err;
 }
@@ -1067,6 +1120,9 @@ SYSCALL_DEFINE3(bpf, int, cmd, union bpf_attr __user *, uattr, unsigned int, siz
 		break;
 	case BPF_MAP_DELETE_ELEM:
 		err = map_delete_elem(&attr);
+		break;
+	case BPF_MAP_FREEZE:
+		err = map_freeze(&attr);
 		break;
 	case BPF_MAP_GET_NEXT_KEY:
 		err = map_get_next_key(&attr);

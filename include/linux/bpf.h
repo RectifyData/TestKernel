@@ -12,6 +12,7 @@
 #include <linux/file.h>
 #include <linux/percpu.h>
 #include <linux/err.h>
+#include <linux/mutex.h>
 
 struct perf_event;
 struct bpf_map;
@@ -47,7 +48,8 @@ struct bpf_map {
 	u32 map_flags;
 	u32 pages;
 	bool unpriv_array;
-	/* 7 bytes hole */
+	bool frozen;
+	/* 6 bytes hole */
 
 	/* 2nd cacheline with misc members to avoid false sharing
 	 * particularly with refcounting.
@@ -57,6 +59,7 @@ struct bpf_map {
 	atomic_t usercnt;
 	struct work_struct work;
 	char name[BPF_OBJ_NAME_LEN];
+	struct mutex freeze_mutex;
 #ifdef CONFIG_SECURITY
 	void *security;
 #endif
