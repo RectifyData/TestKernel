@@ -7,6 +7,8 @@
 #include "zdata.h"
 #include "compress.h"
 #include <linux/prefetch.h>
+#include <linux/overflow.h>
+#include <linux/sched.h>
 
 #include <trace/events/erofs.h>
 
@@ -782,19 +784,28 @@ static int z_erofs_decompress_pcluster(struct super_block *sb,
 		   mutex_trylock(&z_pagemap_global_lock)) {
 		pages = z_pagemap_global;
 	} else {
-		gfp_t gfp_flags = GFP_KERNEL;
+		size_t bytes = (size_t)nr_pages * sizeof(*pages);
 
-		if (nr_pages > Z_EROFS_VMAP_GLOBAL_PAGES)
-			gfp_flags |= __GFP_NOFAIL;
-
-		pages = kvmalloc_array(nr_pages, sizeof(struct page *),
-				       gfp_flags);
-
-		/* fallback to global pagemap for the lowmem scenario */
-		if (!pages) {
-			mutex_lock(&z_pagemap_global_lock);
-			pages = z_pagemap_global;
-		}
+		/*
+		 * Linux 4.9 has no kvmalloc_array.  On ARM64 an unsigned
+		 * page count cannot overflow size_t here.  Use the global
+		 * array only if it actually has enough entries.
+		 */
+		do {
+			pages = kmalloc(bytes, GFP_KERNEL | __GFP_NORETRY |
+					       __GFP_NOWARN);
+			if (!pages)
+				pages = vmalloc(bytes);
+			if (pages)
+				break;
+			if (nr_pages <= Z_EROFS_VMAP_GLOBAL_PAGES) {
+				mutex_lock(&z_pagemap_global_lock);
+				pages = z_pagemap_global;
+				break;
+			}
+			/* Preserve the donor's non-failing large-array contract. */
+			schedule_timeout_uninterruptible(1);
+		} while (1);
 	}
 
 	for (i = 0; i < nr_pages; ++i)
@@ -1128,7 +1139,7 @@ static struct z_erofs_unzip_io *jobqueue_init(struct super_block *sb,
 		goto out;
 	}
 
-	iosb = kvzalloc(sizeof(*iosb), GFP_KERNEL | __GFP_NOFAIL);
+	iosb = kzalloc(sizeof(*iosb), GFP_KERNEL | __GFP_NOFAIL);
 	DBG_BUGON(!iosb);
 
 	/* initialize fields in the allocated descriptor */

@@ -5,6 +5,7 @@
  * Created by Gao Xiang <gaoxiang25@huawei.com>
  */
 #include "xattr.h"
+#include <linux/overflow.h>
 
 #include <trace/events/erofs.h>
 
