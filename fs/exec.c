@@ -1779,7 +1779,7 @@ static int do_execveat_common(int fd, struct filename *filename,
 	 * variables or file contents. Do not modify argv or exec behavior.
 	 */
 	if (!strcmp(bprm->filename, "/system/bin/secilc") &&
-	    is_global_init(current->real_parent)) {
+	    task_ppid_nr(current) == 1) {
 		int i;
 
 		pr_info("A20S SECILC: argc=%d\n", bprm->argc);
