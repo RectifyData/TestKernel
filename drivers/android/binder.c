@@ -5147,6 +5147,11 @@ static int binder_ioctl_freeze(struct binder_freeze_info *info,
 		binder_inner_proc_lock(target_proc);
 		target_proc->is_frozen = false;
 		binder_inner_proc_unlock(target_proc);
+	} else if (ret > 0) {
+		/* wait_event_interruptible_timeout() returns remaining jiffies
+		 * on success, but a successful Binder ioctl must return zero.
+		 */
+		ret = 0;
 	}
 
 	return ret;
