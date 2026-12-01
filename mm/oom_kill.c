@@ -39,6 +39,9 @@
 #include <linux/init.h>
 #include <linux/show_mem_notifier.h>
 #include <linux/mmu_notifier.h>
+#include <linux/syscalls.h>
+#include <linux/file.h>
+#include <linux/pid.h>
 
 #include <asm/tlb.h>
 #include "internal.h"
@@ -496,7 +499,8 @@ static DECLARE_WAIT_QUEUE_HEAD(oom_reaper_wait);
 static struct task_struct *oom_reaper_list;
 static DEFINE_SPINLOCK(oom_reaper_lock);
 
-static bool __oom_reap_task_mm(struct task_struct *tsk, struct mm_struct *mm)
+static bool __oom_reap_task_mm(struct task_struct *tsk, struct mm_struct *mm,
+			      bool synchronous)
 {
 	struct mmu_gather tlb;
 	struct vm_area_struct *vma;
@@ -535,7 +539,10 @@ static bool __oom_reap_task_mm(struct task_struct *tsk, struct mm_struct *mm)
 	 */
 	if (mm_has_notifiers(mm)) {
 		up_read(&mm->mmap_sem);
-		schedule_timeout_idle(HZ);
+		if (synchronous)
+			ret = false;
+		else
+			schedule_timeout_idle(HZ);
 		goto unlock_oom;
 	}
 
@@ -602,7 +609,7 @@ static void oom_reap_task(struct task_struct *tsk)
 	struct mm_struct *mm = tsk->signal->oom_mm;
 
 	/* Retry the down_read_trylock(mmap_sem) a few times */
-	while (attempts++ < MAX_OOM_REAP_RETRIES && !__oom_reap_task_mm(tsk, mm))
+	while (attempts++ < MAX_OOM_REAP_RETRIES && !__oom_reap_task_mm(tsk, mm, false))
 		schedule_timeout_idle(HZ/10);
 
 	if (attempts <= MAX_OOM_REAP_RETRIES)
@@ -1160,4 +1167,61 @@ void add_to_oom_reaper(struct task_struct *p)
 	}
 	task_unlock(p);
 	put_task_struct(p);
+}
+
+/*
+ * process_mrelease: reclaim an exiting process's private address space.
+ * Reuse the 4.9 OOM reaper's serialization, but pin mm_users and report
+ * retryable failure if its old notifier or mmap lock limitations apply.
+ */
+SYSCALL_DEFINE2(process_mrelease, int, pidfd, unsigned int, flags)
+{
+#ifdef CONFIG_MMU
+	struct fd f;
+	struct task_struct *task, *thread;
+	struct mm_struct *mm = NULL;
+	bool reap = false;
+	int ret = -ESRCH;
+
+	if (flags)
+		return -EINVAL;
+	f = fdget(pidfd);
+	if (!f.file)
+		return -EBADF;
+	if (f.file->f_op != &pidfd_fops) {
+		fdput(f);
+		return -EBADF;
+	}
+	task = get_pid_task(f.file->private_data, PIDTYPE_PID);
+	fdput(f);
+	if (!task)
+		return -ESRCH;
+
+	thread = find_lock_task_mm(task);
+	if (!thread)
+		goto out_task;
+	if (mmget_not_zero(thread->mm)) {
+		mm = thread->mm;
+		if (test_bit(MMF_OOM_SKIP, &mm->flags))
+			ret = 0;
+		else if (!(thread->flags & PF_KTHREAD) &&
+			 task_will_free_mem(thread)) {
+			reap = true;
+			ret = 0;
+		} else {
+			ret = -EINVAL;
+		}
+	}
+	task_unlock(thread);
+
+	if (reap && !__oom_reap_task_mm(task, mm, true))
+		ret = -EAGAIN;
+	if (mm)
+		mmput(mm);
+out_task:
+	put_task_struct(task);
+	return ret;
+#else
+	return -ENOSYS;
+#endif
 }
