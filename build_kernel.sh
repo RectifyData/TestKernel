@@ -35,7 +35,9 @@ case "${GSI_PROFILE:-1}" in
      done < arch/arm64/configs/a20s_gsi.config ;;
   *) echo "GSI_PROFILE must be 0 or 1" >&2; exit 2 ;;
 esac
-case "${ANDROID_61_COMPAT:-1}" in
+# Keep the real release by default: newer Android loaders may select unsupported ABIs.
+# Version spoofing is an explicitly requested diagnostic experiment only.
+case "${ANDROID_61_COMPAT:-0}" in
   1) scripts/config --file "$out/.config" -e A20S_ANDROID_61_UTS_COMPAT ;;
   0) scripts/config --file "$out/.config" -d A20S_ANDROID_61_UTS_COMPAT ;;
   *) echo "ANDROID_61_COMPAT must be 0 or 1" >&2; exit 2 ;;
