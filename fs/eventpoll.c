@@ -1622,7 +1622,7 @@ static inline struct timespec64 ep_set_mstimeout(long ms)
  *          error code, in case of error.
  */
 static int ep_poll(struct eventpoll *ep, struct epoll_event __user *events,
-		   int maxevents, long timeout)
+		   int maxevents, const struct timespec64 *deadline, bool nonblock)
 {
 	int res = 0, eavail, timed_out = 0;
 	unsigned long flags;
@@ -1630,13 +1630,13 @@ static int ep_poll(struct eventpoll *ep, struct epoll_event __user *events,
 	wait_queue_t wait;
 	ktime_t expires, *to = NULL;
 
-	if (timeout > 0) {
-		struct timespec64 end_time = ep_set_mstimeout(timeout);
+	if (deadline) {
+		struct timespec64 end_time = *deadline;
 
 		slack = select_estimate_accuracy(&end_time);
 		to = &expires;
 		*to = timespec64_to_ktime(end_time);
-	} else if (timeout == 0) {
+	} else if (nonblock) {
 		/*
 		 * Avoid the unnecessary trip to the wait queue loop, if the
 		 * caller specified a non blocking operation.
@@ -2018,8 +2018,8 @@ error_return:
  * Implement the event wait interface for the eventpoll file. It is the kernel
  * part of the user space epoll_wait(2).
  */
-SYSCALL_DEFINE4(epoll_wait, int, epfd, struct epoll_event __user *, events,
-		int, maxevents, int, timeout)
+static int do_epoll_wait(int epfd, struct epoll_event __user *events,
+		int maxevents, const struct timespec64 *deadline, bool nonblock)
 {
 	int error;
 	struct fd f;
@@ -2053,7 +2053,7 @@ SYSCALL_DEFINE4(epoll_wait, int, epfd, struct epoll_event __user *, events,
 	ep = f.file->private_data;
 
 	/* Time to fish for events ... */
-	error = ep_poll(ep, events, maxevents, timeout);
+	error = ep_poll(ep, events, maxevents, deadline, nonblock);
 
 error_fput:
 	fdput(f);
@@ -2064,6 +2064,17 @@ error_fput:
  * Implement the event wait interface for the eventpoll file. It is the kernel
  * part of the user space epoll_pwait(2).
  */
+SYSCALL_DEFINE4(epoll_wait, int, epfd, struct epoll_event __user *, events,
+		int, maxevents, int, timeout)
+{
+	struct timespec64 end;
+	if (timeout > 0) {
+		end = ep_set_mstimeout(timeout);
+		return do_epoll_wait(epfd, events, maxevents, &end, false);
+	}
+	return do_epoll_wait(epfd, events, maxevents, NULL, timeout == 0);
+}
+
 SYSCALL_DEFINE6(epoll_pwait, int, epfd, struct epoll_event __user *, events,
 		int, maxevents, int, timeout, const sigset_t __user *, sigmask,
 		size_t, sigsetsize)
@@ -2147,6 +2158,90 @@ COMPAT_SYSCALL_DEFINE6(epoll_pwait, int, epfd,
 	}
 
 	return err;
+}
+#endif
+
+/* Time64 ABI: two signed 64-bit fields for native and compat tasks. */
+struct epoll_timespec64 {
+	s64 tv_sec;
+	s64 tv_nsec;
+};
+
+static int epoll_pwait2_common(int epfd, struct epoll_event __user *events,
+			      int maxevents,
+			      const struct epoll_timespec64 __user *timeout,
+			      const sigset_t *mask)
+{
+	struct epoll_timespec64 user_ts;
+	struct timespec64 ts, now, end, *deadline = NULL;
+	sigset_t saved;
+	bool nonblock = false;
+	int ret;
+
+	if (timeout) {
+		if (copy_from_user(&user_ts, timeout, sizeof(user_ts)))
+			return -EFAULT;
+		if (user_ts.tv_sec < 0 || user_ts.tv_nsec < 0 ||
+		    user_ts.tv_nsec >= NSEC_PER_SEC)
+			return -EINVAL;
+		ts.tv_sec = user_ts.tv_sec;
+		ts.tv_nsec = user_ts.tv_nsec;
+		nonblock = !ts.tv_sec && !ts.tv_nsec;
+		if (!nonblock) {
+			ktime_get_ts64(&now);
+			end = timespec64_add_safe(now, ts);
+			deadline = &end;
+		}
+	}
+	if (mask) {
+		saved = current->blocked;
+		set_current_blocked(mask);
+	}
+	ret = do_epoll_wait(epfd, events, maxevents, deadline, nonblock);
+	if (mask) {
+		if (ret == -EINTR) {
+			current->saved_sigmask = saved;
+			set_restore_sigmask();
+		} else {
+			set_current_blocked(&saved);
+		}
+	}
+	return ret;
+}
+
+SYSCALL_DEFINE6(epoll_pwait2, int, epfd, struct epoll_event __user *, events,
+		int, maxevents, const struct epoll_timespec64 __user *, timeout,
+		const sigset_t __user *, sigmask, size_t, sigsetsize)
+{
+	sigset_t mask;
+
+	if (!sigmask)
+		return epoll_pwait2_common(epfd, events, maxevents, timeout, NULL);
+	if (sigsetsize != sizeof(mask))
+		return -EINVAL;
+	if (copy_from_user(&mask, sigmask, sizeof(mask)))
+		return -EFAULT;
+	return epoll_pwait2_common(epfd, events, maxevents, timeout, &mask);
+}
+
+#ifdef CONFIG_COMPAT
+COMPAT_SYSCALL_DEFINE6(epoll_pwait2, int, epfd,
+		      struct epoll_event __user *, events, int, maxevents,
+		      const struct epoll_timespec64 __user *, timeout,
+		      const compat_sigset_t __user *, sigmask,
+		      compat_size_t, sigsetsize)
+{
+	compat_sigset_t cmask;
+	sigset_t mask;
+
+	if (!sigmask)
+		return epoll_pwait2_common(epfd, events, maxevents, timeout, NULL);
+	if (sigsetsize != sizeof(cmask))
+		return -EINVAL;
+	if (copy_from_user(&cmask, sigmask, sizeof(cmask)))
+		return -EFAULT;
+	sigset_from_compat(&mask, &cmask);
+	return epoll_pwait2_common(epfd, events, maxevents, timeout, &mask);
 }
 #endif
 
