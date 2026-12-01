@@ -111,7 +111,8 @@ _start:
     .inst 0xf8ff0002 // ldaddal xzr, x2, [x0]
     cmp x2, #9
     b.ne fail
-    cmp x0, sp
+    mov x6, sp
+    cmp x0, x6
     b.ne fail
     // Address register is also destination.
     mov x4, #13
