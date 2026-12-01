@@ -187,6 +187,7 @@ int __cgroup_bpf_query(struct cgroup *cgrp, const union bpf_attr *attr,
 	bool effective = attr->query.query_flags & BPF_F_QUERY_EFFECTIVE;
 
 	if (effective) {
+		flags = 0; /* Effective queries do not report local attach flags. */
 		array = rcu_dereference_protected(cgrp->bpf.effective[type], 1);
 		if (array)
 			while (array->progs[count])
