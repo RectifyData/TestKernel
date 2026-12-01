@@ -10,6 +10,7 @@
 #include <linux/string.h>
 #include <asm/debug-monitors.h>
 #include <linux/kernel.h>
+#include <linux/ratelimit.h>
 #include <linux/mm.h>
 #include <linux/sched.h>
 #include <linux/signal.h>
