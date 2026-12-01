@@ -88,12 +88,12 @@ config LOCALVERSION
 	  object and source tree, in that order.  Your total string can
 	  be a maximum of 64 characters.
 
-config A20S_ANDROID_54_UTS_COMPAT
-	bool "Experimental Android-visible Linux 5.4 release string"
+config A20S_ANDROID_61_UTS_COMPAT
+	bool "Experimental Android-visible Linux 6.1 release string"
 	depends on ARM64
 	default n
 	help
-	  Report 5.4.0-a20s-compat through uname and the UTS release.
+	  Report 6.1.0-a20s-compat through uname and the UTS release.
 	  The actual source version, LINUX_VERSION_CODE, module vermagic,
 	  and build release remain unchanged. This does not implement
 	  missing kernel features or guarantee Android compatibility.
