@@ -128,6 +128,8 @@ def main():
     if detected and not (source.startswith(detected.group(1)) or detected.group(1).startswith(source)):
         fail('Explicit source commit disagrees with boot kernel Git version')
     commit = resolve(repo,source)
+    if detected and not commit.startswith(detected.group(1)):
+        fail('Resolved source commit disagrees with boot kernel Git version')
     conf = extract_config(raw)
     config_file = a.dump/'kernel.config'
     if config_file.is_symlink():
@@ -139,9 +141,18 @@ def main():
         conf = supplied
     if not conf:
         fail('No embedded IKCONFIG. Supply exact device kernel.config.')
-    if b'CONFIG_ARM64=y' not in conf.splitlines():
+    # Validate the exact config that will be handed to Kconfig, including
+    # conflicting duplicate assignments, before any build is attempted.
+    spec = importlib.util.spec_from_file_location('verify_config', Path(__file__).with_name('verify-config.py'))
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    try:
+        parsed = checker.parse_config(conf.decode('utf-8'))
+    except (ValueError, UnicodeError) as exc:
+        fail(f'Invalid original kernel config: {exc}')
+    if parsed.get('CONFIG_ARM64') != 'y':
         fail('Not an ARM64 kernel config')
-    if b'CONFIG_ARM64_SVE=y' in conf.splitlines() or b'CONFIG_ARM64_SME=y' in conf.splitlines():
+    if parsed.get('CONFIG_ARM64_SVE') == 'y' or parsed.get('CONFIG_ARM64_SME') == 'y':
         fail('Native SVE/SME support present; legacy translator integration requires manual review')
     enable = d.get('enable_emulation',False)
     if type(enable) is not bool:
@@ -150,7 +161,7 @@ def main():
         fail('Activation requires exact boot_sha256, boot_partition_bytes and accept_experimental_translator=true')
     if re.search(rb'(?:^|[\s\"])a20s\.(?:mops|sve)=',conf,re.M):
         fail('Existing translator boot flags in kernel config require manual review')
-    if enable and b'CONFIG_CMDLINE_FORCE=y' in conf.splitlines():
+    if enable and parsed.get('CONFIG_CMDLINE_FORCE') == 'y':
         fail('Forced kernel command line can suppress boot flags; device-specific review required')
     adapter = a.dump/'build-patched-kernel.sh'
     if adapter.is_symlink():

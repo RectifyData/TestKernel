@@ -7,8 +7,11 @@ from pathlib import Path
 import importlib.util
 
 def config(path):
+    return parse_config(path.read_text())
+
+def parse_config(source):
     out = {}
-    for line in path.read_text().splitlines():
+    for line in source.splitlines():
         if line.startswith('CONFIG_') and '=' in line:
             key,value = line.split('=',1)
         else:
