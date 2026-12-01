@@ -144,8 +144,10 @@ static int isa_emu_handler(struct pt_regs *regs, u32 insn)
 	base = rn == 31 ? regs->sp : regs->regs[rn];
 	addr = untagged_addr(base);
 	ptr = (void __user *)addr;
-	if (!access_ok(rcpc ? VERIFY_READ : VERIFY_WRITE, ptr, size))
+	if (!access_ok(rcpc ? VERIFY_READ : VERIFY_WRITE, ptr, size)) {
+		status = -EFAULT;
 		goto fault;
+	}
 	if ((addr & (size - 1)) || (rn == 31 && (base & 15))) {
 		siginfo_t info = {
 			.si_signo = SIGBUS, .si_code = BUS_ADRALN,
