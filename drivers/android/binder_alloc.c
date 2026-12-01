@@ -320,6 +320,33 @@ err_no_vma:
 	return vma ? -ENOMEM : -ESRCH;
 }
 
+/* Called with alloc->mutex held; inspect outstanding async buffers. */
+static bool binder_detect_oneway_spam_locked(struct binder_alloc *alloc, pid_t pid)
+{
+	struct rb_node *n;
+	size_t bytes = 0, count = 0;
+
+	if (alloc->free_async_space >= alloc->buffer_size / 10) {
+		alloc->oneway_spam_detected = false;
+		return false;
+	}
+	if (alloc->oneway_spam_detected)
+		return false;
+	for (n = rb_first(&alloc->allocated_buffers); n; n = rb_next(n)) {
+		struct binder_buffer *b = rb_entry(n, struct binder_buffer, rb_node);
+
+		if (!b->async_transaction || b->sender_pid != pid)
+			continue;
+		count++;
+		bytes += binder_alloc_buffer_size(alloc, b) + sizeof(*b);
+	}
+	if (count > 50 || bytes > alloc->buffer_size / 4) {
+		alloc->oneway_spam_detected = true;
+		return true;
+	}
+	return false;
+}
+
 static struct binder_buffer *binder_alloc_new_buf_locked(
 				struct binder_alloc *alloc,
 				size_t data_size,
@@ -466,9 +493,12 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 	buffer->data_size = data_size;
 	buffer->offsets_size = offsets_size;
 	buffer->async_transaction = is_async;
+	buffer->sender_pid = task_tgid_nr(current);
+	buffer->oneway_spam_suspect = false;
 	buffer->extra_buffers_size = extra_buffers_size;
 	if (is_async) {
 		alloc->free_async_space -= size + sizeof(struct binder_buffer);
+		buffer->oneway_spam_suspect = binder_detect_oneway_spam_locked(alloc, buffer->sender_pid);
 		if ((system_server_pid == alloc->pid) && (alloc->free_async_space <= 153600)) { // 150K
 			pr_info("%d: [free_size<150K] binder_alloc_buf size %zd async free %zd\n",
                                  alloc->pid, size, alloc->free_async_space);
@@ -602,6 +632,8 @@ static void binder_free_buf_locked(struct binder_alloc *alloc,
 
 	if (buffer->async_transaction) {
 		alloc->free_async_space += size + sizeof(struct binder_buffer);
+		if (alloc->free_async_space >= alloc->buffer_size / 10)
+			alloc->oneway_spam_detected = false;
 
 		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC_ASYNC,
 			     "%d: binder_free_buf size %zd async free %zd\n",

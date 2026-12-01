@@ -56,7 +56,9 @@ struct binder_buffer {
 	unsigned free:1;
 	unsigned allow_user_free:1;
 	unsigned async_transaction:1;
-	unsigned debug_id:29;
+	unsigned oneway_spam_suspect:1;
+	unsigned debug_id:28;
+	pid_t sender_pid;
 
 	struct binder_transaction *transaction;
 
@@ -112,6 +114,7 @@ struct binder_alloc {
 	struct rb_root free_buffers;
 	struct rb_root allocated_buffers;
 	size_t free_async_space;
+	bool oneway_spam_detected;
 	struct binder_lru_page *pages;
 	size_t buffer_size;
 	uint32_t buffer_free;
