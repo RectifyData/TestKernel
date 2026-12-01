@@ -10,7 +10,7 @@ enabled, and must not be described as working fs-verity. No false-success
 ioctls, filesystem feature flags or verification bypasses are provided.
 
 Required before activation:
-- VFS inode/superblock state, init and cleanup, flags and metadata lifetime.
+- VFS inode/superblock state, initialization, cleanup and inode flags are now staged. They remain inactive because the core is not selectable or linked; review lifetime and ABI when enabling.
 - F2FS on-disk flags, xattrs, open/setattr and write protection, full read
   verification including holes/cache, decrypt then verify, metadata-page
   read/write and cleanup. Review all alternative read/write/mmap/GC paths.
@@ -28,3 +28,6 @@ bd8a0085ec596363460e0fa18c9829f9a09117a6 (adapted WRITE_ONCE in the
 older unconditional set-ref path). Larger BPF ABI, verifier, BTF,
 ring buffer, socket storage, map freeze and BPF/cgroup lifetime series
 remain unported. No claim of current Android compatibility.
+
+## Subsequent compatibility review
+Restored the pre-existing BPF hash-map read/write access flags that the older LRU patch accidentally excluded. No BPF ID or map-freeze interfaces were added: their donor series requires the missing program test-run, program tags and object lifetime prerequisites. Do not add only the UAPI constants.
