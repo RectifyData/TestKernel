@@ -41,6 +41,14 @@ jobs:
           cp out/ksu-version.txt artifacts/ksu-version.txt
           cp scripts/a20s/zram-writeback.sh scripts/a20s/ZRAM-WRITEBACK.md artifacts/
           sh -n artifacts/zram-writeback.sh
+          for setting in CONFIG_ZRAM=y CONFIG_ZRAM_WRITEBACK=y CONFIG_ZRAM_WRITEBACK_MAX_MIB=3072; do
+            grep -Fxq "$setting" artifacts/kernel.config
+          done
+          "${CROSS_COMPILE}nm" out/vmlinux > "$RUNNER_TEMP/zram-symbols.txt"
+          for symbol in dev_attr_backing_dev dev_attr_writeback dev_attr_writeback_limit dev_attr_bd_stat; do
+            grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing ZRAM writeback symbol: $symbol"; exit 1; }
+          done
+          printf '%s\n' "ZRAM writeback linked; backing capacity cap: 3072 MiB; physical backing storage and runtime untested." > artifacts/zram-verification.txt
           cp out/kernel-capabilities.json artifacts/kernel-capabilities.json
           gzip -t artifacts/Image.gz
           gzip -dc artifacts/Image.gz | cmp - artifacts/Image
