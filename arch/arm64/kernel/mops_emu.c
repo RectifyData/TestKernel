@@ -8,11 +8,18 @@
 #include <asm/ptrace.h>
 #include <asm/traps.h>
 
-#define MOPS_MASK 0xffe0fc00U
+#define MOPS_COPY_MASK 0xffe00c00U
+#define MOPS_SET_MASK 0xffe0cc00U
+#define MOPS_ADDR_MASK 0x00ffffffffffffffUL
+#define MOPS_USER_TOP 0x0080000000000000UL
 #define MOPS_NZCV (PSR_N_BIT | PSR_Z_BIT | PSR_C_BIT | PSR_V_BIT)
 
 /* Option B: positive remaining count, direction encoded in PSTATE.N.
- * Ordinary CPY, CPYF and SET only; no tag-setting or hinted forms.
+ * All non-MTE CPY, CPYF and SET encodings, including hints. At EL0
+ * unprivileged access variants have the same permissions; non-temporal
+ * hints are not required to change the cache policy. SETG is not supported.
+ * TBI0 is enabled in this device's proc.S; preserve tags in registers,
+ * but use canonical user addresses for checked kernel accesses.
  */
 static int mops_handler(struct pt_regs *regs, u32 insn)
 {
@@ -20,14 +27,18 @@ static int mops_handler(struct pt_regs *regs, u32 insn)
 	unsigned int s = (insn >> 16) & 31;
 	unsigned int stage;
 	bool fill = false, move = false, backward = false;
-	unsigned long dst, src = 0, remaining, todo, done = 0;
+	unsigned long dst, src = 0, dst_tag, src_tag = 0;
+	unsigned long remaining, todo, done = 0;
 	u8 value = 0;
 
 	if (!user_mode(regs) || compat_user_mode(regs) ||
 	    !segment_eq(get_fs(), USER_DS))
 		return 1;
 
-	switch (insn & MOPS_MASK) {
+	/* SET has two hint bits, CPY/CPYF have four. Keep stage and all
+	 * reserved encoding bits in the decode mask. */
+	switch (insn & (((insn & 0xffe00000U) == 0x19c00000U) ?
+			MOPS_SET_MASK : MOPS_COPY_MASK)) {
 	case 0x19000400: stage = 0; break;
 	case 0x19400400: stage = 1; break;
 	case 0x19800400: stage = 2; break;
@@ -52,30 +63,32 @@ static int mops_handler(struct pt_regs *regs, u32 insn)
 		return 1;
 	}
 
-	dst = regs->regs[d];
+	dst = regs->regs[d] & MOPS_ADDR_MASK;
+	dst_tag = regs->regs[d] & ~MOPS_ADDR_MASK;
 	if (fill)
 		value = s == 31 ? 0 : (u8)regs->regs[s];
-	else
-		src = regs->regs[s];
-
-	/* Tagged addresses have different overlap semantics. Refuse them rather
-	 * than choosing the wrong copy direction or crossing a tag boundary.
+	else {
+		src = regs->regs[s] & MOPS_ADDR_MASK;
+		src_tag = regs->regs[s] & ~MOPS_ADDR_MASK;
+	}
+	/* Reject upper-half addresses and any range crossing the canonical
+	 * lower-half boundary. get_user/put_user additionally enforce TASK_SIZE.
 	 */
-	if ((dst >> 56) || (!fill && (src >> 56)))
+	if (dst >= MOPS_USER_TOP || (!fill && src >= MOPS_USER_TOP))
 		return 1;
 
 	/* CPYP prepares direction and end pointers without touching memory.
 	 * This avoids a partially completed reverse prologue on fault/retry.
 	 */
 	if (move && !stage) {
-		if (remaining && (dst > ULONG_MAX - remaining || src > ULONG_MAX - remaining ||
-				  ((dst + remaining) >> 56) || ((src + remaining) >> 56)))
+		if (remaining && (remaining >= MOPS_USER_TOP - dst ||
+				  remaining >= MOPS_USER_TOP - src))
 			return 1;
 		backward = dst > src && dst - src < remaining;
 		regs->regs[n] = remaining;
 		if (backward) {
-			regs->regs[d] = dst + remaining;
-			regs->regs[s] = src + remaining;
+			regs->regs[d] = dst_tag | (dst + remaining);
+			regs->regs[s] = src_tag | (src + remaining);
 		}
 		regs->pstate = (regs->pstate & ~MOPS_NZCV) | PSR_C_BIT |
 			(backward ? PSR_N_BIT : 0);
@@ -84,8 +97,8 @@ static int mops_handler(struct pt_regs *regs, u32 insn)
 	}
 	backward = move && (regs->pstate & PSR_N_BIT);
 	if (remaining && (backward ? (dst < remaining || src < remaining) :
-			  (dst > ULONG_MAX - remaining || ((dst + remaining) >> 56) ||
-			   (!fill && (src > ULONG_MAX - remaining || ((src + remaining) >> 56))))))
+			  (remaining >= MOPS_USER_TOP - dst ||
+			   (!fill && remaining >= MOPS_USER_TOP - src))))
 		return 1;
 
 	if (stage == 0)
@@ -115,10 +128,10 @@ static int mops_handler(struct pt_regs *regs, u32 insn)
 			return 0;
 		}
 		dst = backward ? dst - 1 : dst + 1;
-		regs->regs[d] = dst;
+		regs->regs[d] = dst_tag | dst;
 		if (!fill) {
 			src = backward ? src - 1 : src + 1;
-			regs->regs[s] = src;
+			regs->regs[s] = src_tag | src;
 		}
 		regs->regs[n] = --remaining;
 		++done;
@@ -132,14 +145,16 @@ static int mops_handler(struct pt_regs *regs, u32 insn)
 	return 0;
 }
 
-#define MOPS_HOOK(value) { .instr_mask = MOPS_MASK, .instr_val = (value), \
+#define MOPS_HOOK(mask, value) { .instr_mask = (mask), .instr_val = (value), \
 	.pstate_mask = PSR_MODE_MASK | PSR_MODE32_BIT, \
 	.pstate_val = PSR_MODE_EL0t, .fn = mops_handler }
 
 static struct undef_hook mops_hooks[] = {
-	MOPS_HOOK(0x19000400), MOPS_HOOK(0x19400400), MOPS_HOOK(0x19800400),
-	MOPS_HOOK(0x1d000400), MOPS_HOOK(0x1d400400), MOPS_HOOK(0x1d800400),
-	MOPS_HOOK(0x19c00400), MOPS_HOOK(0x19c04400), MOPS_HOOK(0x19c08400),
+	MOPS_HOOK(MOPS_COPY_MASK, 0x19000400), MOPS_HOOK(MOPS_COPY_MASK, 0x19400400),
+	MOPS_HOOK(MOPS_COPY_MASK, 0x19800400), MOPS_HOOK(MOPS_COPY_MASK, 0x1d000400),
+	MOPS_HOOK(MOPS_COPY_MASK, 0x1d400400), MOPS_HOOK(MOPS_COPY_MASK, 0x1d800400),
+	MOPS_HOOK(MOPS_SET_MASK, 0x19c00400), MOPS_HOOK(MOPS_SET_MASK, 0x19c04400),
+	MOPS_HOOK(MOPS_SET_MASK, 0x19c08400),
 };
 
 static bool mops_enabled;

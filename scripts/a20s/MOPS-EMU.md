@@ -1,17 +1,21 @@
 # Experimental EL0 ISA emulation
 
-Compile CONFIG_ARM64_MOPS_EMULATION=y and CONFIG_ARM64_SVE_EMULATION=y.
-Both handlers are disabled at runtime by default. Enable separately using
-a20s.mops=1 and a20s.sve=1 on the kernel command line.
+A20s default config enables only CONFIG_ARM64_MOPS_EMULATION=y.
+SVE/SVE2 source is retained but disabled in the A20s build. MOPS runtime
+activation remains opt-in using a20s.mops=1 on the kernel command line.
 
 ## MOPS
 Ordinary CPYFP/CPYFM/CPYFE, CPYP/CPYM/CPYE and SETP/SETM/SETE, option B.
 CPYP selects reverse copying for overlapping ranges where the destination
 is higher than the source, and prepares end pointers without memory access.
 Each later trap copies at most one page with normal checked user accesses.
-This is a subset, not full FEAT_MOPS: hinted/tagged variants, tagged-address
-overlap semantics and full architectural exception/restart semantics are not
-implemented. Real EL0 fault/restart behavior needs hardware testing.
+All 108 non-MTE FEAT_MOPS instruction encodings are accepted: 48 CPYF,
+48 CPY and 12 SET. All hint variants use checked EL0 access; non-temporal
+cache policy is advisory. TBI0 is enabled on this A20s tree; tagged pointers
+are compared by canonical address and retain their tags in registers.
+SETG requires MTE and is not supported. Full architectural exception/restart
+and single-step behavior is not certified. Real EL0 fault/restart behavior
+needs hardware testing. Do not advertise HWCAP2_MOPS.
 
 ## SVE/SVE2
 Fixed 128-bit vector length. Supported SVE: RDVL, ADDVL, ADDPL,
@@ -32,8 +36,9 @@ https://www.scs.stanford.edu/~zyedidia/arm64/cpyp.html
 https://www.scs.stanford.edu/~zyedidia/arm64/sveindex.html
 https://www.kernel.org/doc/html/latest/arch/arm64/sve.html
 
-The extended handlers reject tagged addresses and pointer wraparound rather
-than emulating unsupported address tag semantics. Whole-vector loads commit
+MOPS accepts TBI0 user pointer tags, rejects upper-half or overflowing
+ranges, and preserves the original tags. The disabled SVE handler still
+rejects tagged addresses. Whole-vector loads commit
 only after successful reads; stores preserve byte-wise fault behavior.
 
 A20s-specific additions: DUP uses SP/WSP for register encoding 31, not zero.

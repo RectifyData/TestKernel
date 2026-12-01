@@ -193,12 +193,46 @@ int main(void){
   assert(!mops_handler(&r,0x19010440));assert(r.pc==0&&r.regs[2]==59&&fault==bad_write);bad_write=0;
   assert(!mops_handler(&r,0x19010440));assert(r.regs[2]==0&&r.pc==4);
   r.pstate=PSR_MODE32_BIT;assert(mops_handler(&r,0x19010440)==1);r.pstate=1;assert(mops_handler(&r,0x19010440)==1);r.pstate=0;
-  assert(mops_handler(&r,0x1d011440)==1);assert(mops_handler(&r,0x19010441)==1);assert(mops_handler(&r,0x19011440)==1);
+  assert(mops_handler(&r,0x1dc10440)==1);assert(mops_handler(&r,0x19010441)==1);assert(mops_handler(&r,0x19c1c440)==1);
   assert(mops_handler(&r,0x19410440)==1);r.regs[0]=ULONG_MAX-1;r.regs[2]=64;assert(mops_handler(&r,0x19010440)==1);
   assert(mops_setup(NULL)==-EINVAL);assert(mops_init()==0&&registered==0);assert(!mops_setup("1"));assert(!mops_init()&&registered==9);
-  r.regs[0]=0xab00000000000100UL;r.regs[2]=1;assert(mops_handler(&r,0x1d010440)==1);
+  r.regs[0]=0xab80000000000100UL;r.regs[2]=1;assert(mops_handler(&r,0x1d010440)==1);
+  /* All 108 FEAT_MOPS encodings: 16 hints * 3 stages * 2 copy
+   * families, plus 4 hints * 3 SET stages. Check hook routing too. */
+  for(unsigned family=0;family<3;family++){
+    unsigned variants=family==2?4:16;
+    for(unsigned opt=0;opt<variants;opt++){
+      u32 base=(family==0?0x19010440:family==1?0x1d010440:0x19c10440)|(opt<<12);
+      u32 step=family==2?0x4000:0x400000;
+      for(unsigned stage=0;stage<3;stage++){
+        unsigned matches=0;u32 word=base+stage*step;
+        for(unsigned h=0;h<ARRAY_SIZE(mops_hooks);h++)
+          if((word&mops_hooks[h].instr_mask)==mops_hooks[h].instr_val)matches++;
+        assert(matches==1);
+      }
+      struct pt_regs q={0};
+      memset(src,0x5a,sizeof(src));memset(dst,0x77,sizeof(dst));
+      q.regs[0]=0xb400000000000000UL|(unsigned long)(dst+3);
+      q.regs[1]=family==2?0x5a:0xa100000000000000UL|(unsigned long)(src+5);
+      q.regs[2]=8199;
+      sequence(&q,base,base+step,base+2*step);
+      for(unsigned i=0;i<8199;i++)assert(dst[i+3]==0x5a);
+      assert(dst[2]==0x77&&dst[8202]==0x77);
+      assert(q.regs[0]==(0xb400000000000000UL|(unsigned long)(dst+8202)));
+      if(family!=2)assert(q.regs[1]==(0xa100000000000000UL|(unsigned long)(src+8204)));
+    }
+  }
+  /* Tag differences must not affect overlap direction. */
+  memset(src,0,sizeof(src));for(unsigned i=0;i<128;i++)src[i]=(u8)i;
+  struct pt_regs tagged={0};
+  tagged.regs[0]=0x1200000000000000UL|(unsigned long)(src+8);
+  tagged.regs[1]=0xfe00000000000000UL|(unsigned long)src;tagged.regs[2]=64;
+  sequence(&tagged,0x1d01f440,0x1d41f440,0x1d81f440);
+  assert(tagged.pstate&PSR_N_BIT);
+  for(unsigned i=0;i<64;i++)assert(src[i+8]==(u8)i);
+  assert(tagged.regs[0]==(0x1200000000000000UL|(unsigned long)(src+8)));
   move_cases();sve_cases();
-  puts("PASS: copy/fill, 21 overlap cases, reverse fault/retry, SVE/SVE2 arithmetic, memory, scalar counts, fault paths, mode guards, opt-in");
+  puts("PASS: all 108 non-MTE MOPS encodings, tagged pointers, copy/fill, 21 overlap cases, reverse fault/retry, SVE/SVE2 arithmetic, memory, scalar counts, fault paths, mode guards, opt-in");
 }
 TEST
 cc -std=gnu99 -Wall -Wextra -Werror -I "$tmp/stubs" -I "$root/arch/arm64/kernel" "$tmp/test.c" -o "$tmp/test"
