@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: fd8e4ea04305138bd4ed5bd6c80fd24b394172b7
+          ref: 6275acd45ad4d731900782fcb9ebf64ed0336817
           persist-credentials: false
       - name: Validate source bundle and host regression tests
         run: |

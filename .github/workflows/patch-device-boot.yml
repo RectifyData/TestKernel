@@ -31,7 +31,7 @@ jobs:
       - name: Checkout generic patches
         uses: actions/checkout@v4
         with:
-          ref: fd8e4ea04305138bd4ed5bd6c80fd24b394172b7
+          ref: 6275acd45ad4d731900782fcb9ebf64ed0336817
           path: patches
           persist-credentials: false
       - name: Test repacker, translator catalog and safety gates
@@ -116,7 +116,7 @@ jobs:
           report = json.loads(Path('device-plan/plan.json').read_text())
           if sha('dump/boot.img') != report['original_boot_sha256']:
               raise SystemExit('Original boot dump changed during build')
-          report.update(patches_commit='fd8e4ea04305138bd4ed5bd6c80fd24b394172b7', kernelsu=json.loads(Path('device-plan/ksu.json').read_text()),
+          report.update(patches_commit='6275acd45ad4d731900782fcb9ebf64ed0336817', kernelsu=json.loads(Path('device-plan/ksu.json').read_text()),
                         replacement_kernel_sha256=sha('built/kernel'),patched_boot_sha256=sha('result/boot-patched.img'),
                         emulation_requested=os.environ['ENABLE']=='true',device_boot_verified=False)
           Path('result/build-report.json').write_text(json.dumps(report,indent=2)+'\n')
