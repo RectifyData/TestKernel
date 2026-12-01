@@ -12,6 +12,7 @@
 #include <linux/atomic.h>
 #include <linux/cgroup.h>
 #include <linux/slab.h>
+#include <linux/uaccess.h>
 #include <linux/bpf.h>
 #include <linux/bpf-cgroup.h>
 #include <net/sock.h>
@@ -171,6 +172,52 @@ cleanup:
 	for (i = 0; i < NR; i++)
 		bpf_prog_array_free(arrays[i]);
 	return -ENOMEM;
+}
+
+/* Caller holds cgroup_mutex, so direct and effective arrays are stable. */
+int __cgroup_bpf_query(struct cgroup *cgrp, const union bpf_attr *attr,
+		       union bpf_attr __user *uattr)
+{
+	enum bpf_attach_type type = attr->query.attach_type;
+	struct bpf_prog_array *array;
+	struct bpf_prog_list *pl;
+	u32 __user *ids = (void __user *)(unsigned long)attr->query.prog_ids;
+	u32 count = 0, i = 0, limit = attr->query.prog_cnt;
+	u32 flags = cgrp->bpf.flags[type];
+	bool effective = attr->query.query_flags & BPF_F_QUERY_EFFECTIVE;
+
+	if (effective) {
+		array = rcu_dereference_protected(cgrp->bpf.effective[type], 1);
+		if (array)
+			while (array->progs[count])
+				count++;
+	} else {
+		array = NULL;
+		count = prog_list_length(&cgrp->bpf.progs[type]);
+	}
+
+	if (put_user(flags, &uattr->query.attach_flags) ||
+	    put_user(count, &uattr->query.prog_cnt))
+		return -EFAULT;
+	if (!ids || !limit)
+		return 0;
+
+	if (effective) {
+		for (i = 0; i < min(count, limit); i++)
+			if (put_user(array->progs[i]->aux->id, ids + i))
+				return -EFAULT;
+	} else {
+		list_for_each_entry(pl, &cgrp->bpf.progs[type], node) {
+			if (!pl->prog)
+				continue;
+			if (i == limit)
+				break;
+			if (put_user(pl->prog->aux->id, ids + i))
+				return -EFAULT;
+			i++;
+		}
+	}
+	return limit < count ? -ENOSPC : 0;
 }
 
 #define BPF_CGROUP_MAX_PROGS 64
