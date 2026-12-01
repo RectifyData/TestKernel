@@ -5105,7 +5105,8 @@ static bool binder_txns_pending_ilocked(struct binder_proc *proc)
 static int binder_ioctl_freeze(struct binder_freeze_info *info,
 			       struct binder_proc *target_proc)
 {
-	int ret = 0;
+	/* The wait helper returns long (remaining jiffies or errno). */
+	long ret = 0;
 
 	if (!info->enable) {
 		binder_inner_proc_lock(target_proc);
