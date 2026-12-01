@@ -35,6 +35,12 @@ case "${GSI_PROFILE:-1}" in
      done < arch/arm64/configs/a20s_gsi.config ;;
   *) echo "GSI_PROFILE must be 0 or 1" >&2; exit 2 ;;
 esac
+case "${ANDROID_61_COMPAT:-1}" in
+  1) scripts/config --file "$out/.config" -e A20S_ANDROID_61_UTS_COMPAT ;;
+  0) scripts/config --file "$out/.config" -d A20S_ANDROID_61_UTS_COMPAT ;;
+  *) echo "ANDROID_61_COMPAT must be 0 or 1" >&2; exit 2 ;;
+esac
+make "${args[@]}" olddefconfig
 for setting in CONFIG_ZRAM=y CONFIG_ZRAM_WRITEBACK=y CONFIG_ZRAM_WRITEBACK_MAX_MIB=3072 CONFIG_SWAP=y; do
   grep -Fxq "$setting" "$out/.config" || { echo "Missing ZRAM setting: $setting" >&2; exit 1; }
 done
