@@ -10,6 +10,8 @@
  * General Public License for more details.
  */
 #include <linux/bpf.h>
+#include <linux/btf.h>
+#include <uapi/linux/btf.h>
 #include <linux/ctype.h>
 #include <linux/syscalls.h>
 #include <linux/slab.h>
@@ -125,6 +127,7 @@ static void bpf_map_free_deferred(struct work_struct *work)
 
 	bpf_map_uncharge_memlock(map);
 	security_bpf_map_free(map);
+	btf_put(map->btf);
 	/* implementation dependent freeing */
 	map->ops->map_free(map);
 }
@@ -183,6 +186,9 @@ static void bpf_map_show_fdinfo(struct seq_file *m, struct file *filp)
 		   map->map_flags);
 	seq_printf(m, "map_name:\t%s\n", map->name);
 	seq_printf(m, "frozen:\t%u\n", READ_ONCE(map->frozen));
+	if (map->btf)
+		seq_printf(m, "btf_id:\t%u\nbtf_key_type_id:\t%u\nbtf_value_type_id:\t%u\n",
+			   btf_id(map->btf), map->btf_key_type_id, map->btf_value_type_id);
 }
 #endif
 
@@ -284,7 +290,63 @@ static int bpf_obj_name_cpy(char *dst, const char *src)
 	return -EINVAL;
 }
 
-#define BPF_MAP_CREATE_LAST_FIELD map_name
+static int map_attach_btf(struct bpf_map *map, const union bpf_attr *attr)
+{
+	struct btf *btf;
+	const struct btf_type *type;
+	u32 id, size;
+	int err = -EINVAL;
+
+	if (!attr->btf_key_type_id && !attr->btf_value_type_id)
+		return attr->btf_fd ? -EINVAL : 0;
+	if (!attr->btf_value_type_id)
+		return -EINVAL;
+	switch (map->map_type) {
+	case BPF_MAP_TYPE_HASH:
+	case BPF_MAP_TYPE_PERCPU_HASH:
+	case BPF_MAP_TYPE_LRU_HASH:
+	case BPF_MAP_TYPE_LRU_PERCPU_HASH:
+	case BPF_MAP_TYPE_ARRAY:
+	case BPF_MAP_TYPE_PERCPU_ARRAY:
+		break;
+	default:
+		return -EOPNOTSUPP;
+	}
+	btf = btf_get_by_fd(attr->btf_fd);
+	if (IS_ERR(btf))
+		return PTR_ERR(btf);
+	id = attr->btf_key_type_id;
+	if (id) {
+		type = btf_type_id_size(btf, &id, &size);
+		if (!type || size != map->key_size)
+			goto out;
+	} else if (map->map_type != BPF_MAP_TYPE_ARRAY) {
+		goto out;
+	}
+	id = attr->btf_value_type_id;
+	type = btf_type_id_size(btf, &id, &size);
+	if (!type || size != map->value_size)
+		goto out;
+	/* Keyless global-data arrays only. */
+	if (!attr->btf_key_type_id &&
+	    BTF_INFO_KIND(type->info) != BTF_KIND_DATASEC)
+		goto out;
+	/* Spin-lock semantics are not available in this verifier. */
+	if (BTF_INFO_KIND(type->info) == BTF_KIND_STRUCT &&
+	    btf_find_spin_lock(btf, type) != -ENOENT) {
+		err = -EOPNOTSUPP;
+		goto out;
+	}
+	map->btf = btf;
+	map->btf_key_type_id = attr->btf_key_type_id;
+	map->btf_value_type_id = attr->btf_value_type_id;
+	return 0;
+out:
+	btf_put(btf);
+	return err;
+}
+
+#define BPF_MAP_CREATE_LAST_FIELD btf_value_type_id
 /* called via syscall */
 static int map_create(union bpf_attr *attr)
 {
@@ -292,7 +354,8 @@ static int map_create(union bpf_attr *attr)
 	int f_flags;
 	int err;
 
-	if (CHECK_ATTR(BPF_MAP_CREATE) || attr->inner_map_fd || attr->numa_node)
+	if (CHECK_ATTR(BPF_MAP_CREATE) || attr->inner_map_fd || attr->numa_node ||
+	    attr->map_ifindex)
 		return -EINVAL;
 
 	f_flags = bpf_get_file_flag(attr->map_flags);
@@ -312,6 +375,10 @@ static int map_create(union bpf_attr *attr)
 	atomic_set(&map->usercnt, 1);
 	mutex_init(&map->freeze_mutex);
 	map->frozen = false;
+	map->btf = NULL;
+	err = map_attach_btf(map, attr);
+	if (err)
+		goto free_map_nouncharge;
 
 	err = security_bpf_map_alloc(map);
 	if (err)
@@ -333,6 +400,7 @@ free_map:
 free_map_sec:
 	security_bpf_map_free(map);
 free_map_nouncharge:
+	btf_put(map->btf);
 	map->ops->map_free(map);
 	return err;
 }
@@ -1109,6 +1177,43 @@ static int bpf_prog_detach(const union bpf_attr *attr)
 }
 #endif /* CONFIG_CGROUP_BPF */
 
+#define BPF_BTF_LOAD_LAST_FIELD btf_log_level
+static int bpf_btf_load(const union bpf_attr *attr)
+{
+	if (CHECK_ATTR(BPF_BTF_LOAD))
+		return -EINVAL;
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	return btf_new_fd(attr);
+}
+
+#define BPF_BTF_GET_FD_BY_ID_LAST_FIELD btf_id
+static int bpf_btf_get_fd_by_id(const union bpf_attr *attr)
+{
+	if (CHECK_ATTR(BPF_BTF_GET_FD_BY_ID))
+		return -EINVAL;
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	return btf_get_fd_by_id(attr->btf_id);
+}
+
+#define BPF_OBJ_GET_INFO_BY_FD_LAST_FIELD info.info
+static int bpf_obj_get_info_by_fd(const union bpf_attr *attr,
+				  union bpf_attr __user *uattr)
+{
+	struct fd f;
+	int err = -EOPNOTSUPP;
+	if (CHECK_ATTR(BPF_OBJ_GET_INFO_BY_FD))
+		return -EINVAL;
+	f = fdget(attr->info.bpf_fd);
+	if (!f.file)
+		return -EBADF;
+	if (f.file->f_op == &btf_fops)
+		err = btf_get_info_by_fd(f.file->private_data, attr, uattr);
+	fdput(f);
+	return err;
+}
+
 SYSCALL_DEFINE3(bpf, int, cmd, union bpf_attr __user *, uattr, unsigned int, size)
 {
 	union bpf_attr attr;
@@ -1170,6 +1275,15 @@ SYSCALL_DEFINE3(bpf, int, cmd, union bpf_attr __user *, uattr, unsigned int, siz
 		break;
 	case BPF_MAP_FREEZE:
 		err = map_freeze(&attr);
+		break;
+	case BPF_BTF_LOAD:
+		err = bpf_btf_load(&attr);
+		break;
+	case BPF_BTF_GET_FD_BY_ID:
+		err = bpf_btf_get_fd_by_id(&attr);
+		break;
+	case BPF_OBJ_GET_INFO_BY_FD:
+		err = bpf_obj_get_info_by_fd(&attr, uattr);
 		break;
 	case BPF_MAP_GET_NEXT_KEY:
 		err = map_get_next_key(&attr);

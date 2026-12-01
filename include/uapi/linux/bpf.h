@@ -76,6 +76,9 @@ enum bpf_cmd {
 	BPF_PROG_ATTACH,
 	BPF_PROG_DETACH,
 	/* Preserve upstream ABI numbering; commands 10-21 are not yet ported. */
+	BPF_OBJ_GET_INFO_BY_FD = 15,
+	BPF_BTF_LOAD = 18,
+	BPF_BTF_GET_FD_BY_ID = 19,
 	BPF_MAP_FREEZE = 22,
 };
 
@@ -189,6 +192,10 @@ union bpf_attr {
 		__u32 inner_map_fd;
 		__u32 numa_node;
 		char map_name[BPF_OBJ_NAME_LEN];
+		__u32 map_ifindex;
+		__u32 btf_fd;
+		__u32 btf_key_type_id;
+		__u32 btf_value_type_id;
 	};
 
 	struct { /* anonymous struct used by BPF_MAP_*_ELEM commands */
@@ -226,6 +233,27 @@ union bpf_attr {
 		__u32		attach_type;
 		__u32		attach_flags;
 	};
+	struct {
+		__u32 btf_id;
+	};
+	struct {
+		__u32 bpf_fd;
+		__u32 info_len;
+		__aligned_u64 info;
+	} info;
+	struct {
+		__aligned_u64 btf;
+		__aligned_u64 btf_log_buf;
+		__u32 btf_size;
+		__u32 btf_log_size;
+		__u32 btf_log_level;
+	};
+} __attribute__((aligned(8)));
+
+struct bpf_btf_info {
+	__aligned_u64 btf;
+	__u32 btf_size;
+	__u32 id;
 } __attribute__((aligned(8)));
 
 /* integer value in 'imm' field of BPF_CALL instruction selects which helper

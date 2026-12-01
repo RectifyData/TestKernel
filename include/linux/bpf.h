@@ -16,6 +16,7 @@
 
 struct perf_event;
 struct bpf_map;
+struct btf;
 struct vm_area_struct;
 struct poll_table_struct;
 
@@ -65,6 +66,9 @@ struct bpf_map {
 	struct work_struct work;
 	char name[BPF_OBJ_NAME_LEN];
 	struct mutex freeze_mutex;
+	struct btf *btf;
+	u32 btf_key_type_id;
+	u32 btf_value_type_id;
 #ifdef CONFIG_SECURITY
 	void *security;
 #endif
