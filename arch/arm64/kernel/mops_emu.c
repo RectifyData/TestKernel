@@ -157,7 +157,7 @@ static struct undef_hook mops_hooks[] = {
 	MOPS_HOOK(MOPS_SET_MASK, 0x19c08400),
 };
 
-static bool mops_enabled;
+static bool mops_enabled = true;
 static int __init mops_setup(char *arg)
 {
 	if (!arg)

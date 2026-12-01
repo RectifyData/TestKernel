@@ -195,7 +195,9 @@ int main(void){
   r.pstate=PSR_MODE32_BIT;assert(mops_handler(&r,0x19010440)==1);r.pstate=1;assert(mops_handler(&r,0x19010440)==1);r.pstate=0;
   assert(mops_handler(&r,0x1dc10440)==1);assert(mops_handler(&r,0x19010441)==1);assert(mops_handler(&r,0x19c1c440)==1);
   assert(mops_handler(&r,0x19410440)==1);r.regs[0]=ULONG_MAX-1;r.regs[2]=64;assert(mops_handler(&r,0x19010440)==1);
-  assert(mops_setup(NULL)==-EINVAL);assert(mops_init()==0&&registered==0);assert(!mops_setup("1"));assert(!mops_init()&&registered==9);
+  assert(mops_enabled);assert(mops_setup(NULL)==-EINVAL);
+  assert(!mops_setup("0")&&!mops_enabled);assert(!mops_init()&&registered==0);
+  assert(!mops_setup("1")&&mops_enabled);assert(!mops_init()&&registered==9);
   r.regs[0]=0xab80000000000100UL;r.regs[2]=1;assert(mops_handler(&r,0x1d010440)==1);
   /* All 108 FEAT_MOPS encodings: 16 hints * 3 stages * 2 copy
    * families, plus 4 hints * 3 SET stages. Check hook routing too. */
@@ -232,7 +234,7 @@ int main(void){
   for(unsigned i=0;i<64;i++)assert(src[i+8]==(u8)i);
   assert(tagged.regs[0]==(0x1200000000000000UL|(unsigned long)(src+8)));
   move_cases();sve_cases();
-  puts("PASS: all 108 non-MTE MOPS encodings, tagged pointers, copy/fill, 21 overlap cases, reverse fault/retry, SVE/SVE2 arithmetic, memory, scalar counts, fault paths, mode guards, opt-in");
+  puts("PASS: all 108 non-MTE MOPS encodings, tagged pointers, copy/fill, 21 overlap cases, reverse fault/retry, SVE/SVE2 arithmetic, memory, scalar counts, fault paths, mode guards, default-on MOPS and opt-out");
 }
 TEST
 cc -std=gnu99 -Wall -Wextra -Werror -I "$tmp/stubs" -I "$root/arch/arm64/kernel" "$tmp/test.c" -o "$tmp/test"

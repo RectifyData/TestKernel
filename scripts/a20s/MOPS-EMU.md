@@ -2,7 +2,8 @@
 
 A20s default config enables only CONFIG_ARM64_MOPS_EMULATION=y.
 SVE/SVE2 source is retained but disabled in the A20s build. MOPS runtime
-activation remains opt-in using a20s.mops=1 on the kernel command line.
+activation is enabled by default. Set a20s.mops=0 on the kernel command
+line to disable it for troubleshooting.
 
 ## MOPS
 Ordinary CPYFP/CPYFM/CPYFE, CPYP/CPYM/CPYE and SETP/SETM/SETE, option B.

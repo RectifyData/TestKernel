@@ -1,8 +1,10 @@
 name: A20s kernel
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
+
+concurrency:
+  group: a20s-kernel-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -39,7 +41,9 @@ jobs:
           cp out/arch/arm64/boot/{Image,Image.gz,Image.gz-dtb} artifacts/
           cp out/.config artifacts/kernel.config
           cp out/ksu-version.txt artifacts/ksu-version.txt
-          cp scripts/a20s/zram-writeback.sh scripts/a20s/ZRAM-WRITEBACK.md artifacts/
+          cp scripts/a20s/zram-writeback.sh scripts/a20s/ZRAM-WRITEBACK.md scripts/a20s/MOPS-EMU.md scripts/a20s/BUILD-VALIDATION.md artifacts/
+          grep -Fxq CONFIG_ARM64_MOPS_EMULATION=y artifacts/kernel.config
+          grep -Fxq '# CONFIG_ARM64_SVE_EMULATION is not set' artifacts/kernel.config
           sh -n artifacts/zram-writeback.sh
           for setting in CONFIG_ZRAM=y CONFIG_ZRAM_WRITEBACK=y CONFIG_ZRAM_WRITEBACK_MAX_MIB=3072; do
             grep -Fxq "$setting" artifacts/kernel.config
@@ -75,4 +79,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s GSI kernel ${GITHUB_SHA:0:8}" --notes "Raw ARM64 kernel build for Galaxy A20s GSI bring-up. ZRAM writeback enabled, capped at 3072 MiB per backing device; explicit dedicated storage required. No automatic partition modifications. Experimental opt-in MOPS emulation of all 108 non-MTE encodings with TBI0 pointer handling; no HWCAP spoofing. SVE/SVE2 disabled; no SME. SETG/MTE and full fault semantics unsupported. Hardware validation pending. KernelSU-Next v3.4.0-legacy (33294), verified compile flags and linked version tag, initial manager discovery at boot completion. SELinux permissive. SM-A207F/M boot has not been tested. Raw kernel payloads are included. AnyKernel3 is included only if the previous payload identity validates; see installer-status.txt. Raw Image is not a boot.img. Flashing and boot remain untested. Use official 3.4.0 manager build 33294; runtime detection not verified."
+          python3 scripts/a20s/release-notes.py > "$RUNNER_TEMP/a20s-changelog.md"
+          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s kernel ${GITHUB_SHA:0:8}" --notes-file "$RUNNER_TEMP/a20s-changelog.md"
