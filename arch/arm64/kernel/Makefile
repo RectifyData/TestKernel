@@ -43,6 +43,7 @@ arm64-obj-$(CONFIG_KGDB)		+= kgdb.o
 arm64-obj-$(CONFIG_EFI)			+= efi.o efi-entry.stub.o
 arm64-obj-$(CONFIG_PCI)			+= pci.o
 arm64-obj-$(CONFIG_ARMV8_DEPRECATED)	+= armv8_deprecated.o
+arm64-obj-$(CONFIG_ARM64_LEGACY_ISA_EMULATION)	+= isa_emu.o
 arm64-obj-$(CONFIG_ARM64_MOPS_EMULATION)	+= mops_emu.o
 arm64-obj-$(CONFIG_ARM64_SVE_EMULATION)	+= sve_emu.o
 arm64-obj-$(CONFIG_ACPI)		+= acpi.o
