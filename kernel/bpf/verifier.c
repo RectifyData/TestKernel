@@ -1130,6 +1130,11 @@ static int check_map_func_compatibility(struct bpf_map *map, int func_id)
 
 	/* We need a two way check, first is from map perspective ... */
 	switch (map->map_type) {
+	case BPF_MAP_TYPE_RINGBUF:
+		if (func_id != BPF_FUNC_ringbuf_output &&
+		    func_id != BPF_FUNC_ringbuf_query)
+			goto error;
+		break;
 	case BPF_MAP_TYPE_PROG_ARRAY:
 		if (func_id != BPF_FUNC_tail_call)
 			goto error;
@@ -1154,6 +1159,11 @@ static int check_map_func_compatibility(struct bpf_map *map, int func_id)
 
 	/* ... and second from the function itself. */
 	switch (func_id) {
+	case BPF_FUNC_ringbuf_output:
+	case BPF_FUNC_ringbuf_query:
+		if (map->map_type != BPF_MAP_TYPE_RINGBUF)
+			goto error;
+		break;
 	case BPF_FUNC_tail_call:
 		if (map->map_type != BPF_MAP_TYPE_PROG_ARRAY)
 			goto error;
@@ -1266,6 +1276,18 @@ static int check_call(struct bpf_verifier_env *env, int func_id, int insn_idx)
 	if (err) {
 		verbose("kernel subsystem misconfigured func %d\n", func_id);
 		return err;
+	}
+
+	/* Old verifier only knows initialized stack ranges; reject truncation
+	 * of a 64-bit size and arbitrary pointers. */
+	if (func_id == BPF_FUNC_ringbuf_output) {
+		if (regs[BPF_REG_3].type != CONST_IMM ||
+		    (u64)regs[BPF_REG_3].imm > MAX_BPF_STACK ||
+		    (regs[BPF_REG_2].type != PTR_TO_STACK &&
+		     !(regs[BPF_REG_2].type == CONST_IMM &&
+		       regs[BPF_REG_2].imm == 0 &&
+		       regs[BPF_REG_3].imm == 0)))
+			return -EACCES;
 	}
 
 	/* check args */

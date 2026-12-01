@@ -14,6 +14,8 @@
 #include <linux/syscalls.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
+#include <linux/mm.h>
+#include <linux/poll.h>
 #include <linux/mmzone.h>
 #include <linux/anon_inodes.h>
 #include <linux/file.h>
@@ -202,6 +204,29 @@ static ssize_t bpf_dummy_write(struct file *filp, const char __user *buf,
 	return -EINVAL;
 }
 
+static int bpf_map_mmap(struct file *filp, struct vm_area_struct *vma)
+{
+	struct bpf_map *map = filp->private_data;
+
+	if (!map->ops->map_mmap)
+		return -EOPNOTSUPP;
+	if (!(vma->vm_flags & VM_SHARED))
+		return -EINVAL;
+	if (vma->vm_flags & VM_EXEC)
+		return -EPERM;
+	vma->vm_flags &= ~VM_MAYEXEC;
+	return map->ops->map_mmap(map, vma);
+}
+
+static unsigned int bpf_map_poll(struct file *filp, struct poll_table_struct *pts)
+{
+	struct bpf_map *map = filp->private_data;
+
+	if (map->ops->map_poll)
+		return map->ops->map_poll(map, filp, pts);
+	return POLLERR;
+}
+
 const struct file_operations bpf_map_fops = {
 #ifdef CONFIG_PROC_FS
 	.show_fdinfo	= bpf_map_show_fdinfo,
@@ -209,6 +234,8 @@ const struct file_operations bpf_map_fops = {
 	.release	= bpf_map_release,
 	.read		= bpf_dummy_read,
 	.write		= bpf_dummy_write,
+	.mmap		= bpf_map_mmap,
+	.poll		= bpf_map_poll,
 };
 
 int bpf_map_new_fd(struct bpf_map *map, int flags)
@@ -386,6 +413,10 @@ static int map_lookup_elem(union bpf_attr *attr)
 	map = __bpf_map_get(f);
 	if (IS_ERR(map))
 		return PTR_ERR(map);
+	if (map->map_type == BPF_MAP_TYPE_RINGBUF) {
+		err = -EOPNOTSUPP;
+		goto err_put;
+	}
 
 	if (!(f.file->f_mode & FMODE_CAN_READ)) {
 		err = -EPERM;
@@ -467,6 +498,10 @@ static int map_update_elem(union bpf_attr *attr)
 	map = __bpf_map_get(f);
 	if (IS_ERR(map))
 		return PTR_ERR(map);
+	if (map->map_type == BPF_MAP_TYPE_RINGBUF) {
+		err = -EOPNOTSUPP;
+		goto err_put;
+	}
 
 	if (!(f.file->f_mode & FMODE_CAN_WRITE)) {
 		err = -EPERM;
@@ -561,6 +596,10 @@ static int map_delete_elem(union bpf_attr *attr)
 	map = __bpf_map_get(f);
 	if (IS_ERR(map))
 		return PTR_ERR(map);
+	if (map->map_type == BPF_MAP_TYPE_RINGBUF) {
+		err = -EOPNOTSUPP;
+		goto err_put;
+	}
 
 	if (!(f.file->f_mode & FMODE_CAN_WRITE)) {
 		err = -EPERM;
@@ -619,6 +658,10 @@ static int map_freeze(const union bpf_attr *attr)
 		goto out;
 	}
 
+	if (map->map_type == BPF_MAP_TYPE_RINGBUF) {
+		err = -EOPNOTSUPP;
+		goto out;
+	}
 	mutex_lock(&map->freeze_mutex);
 	if (map->frozen)
 		err = -EBUSY;
@@ -650,6 +693,10 @@ static int map_get_next_key(union bpf_attr *attr)
 	map = __bpf_map_get(f);
 	if (IS_ERR(map))
 		return PTR_ERR(map);
+	if (map->map_type == BPF_MAP_TYPE_RINGBUF) {
+		err = -EOPNOTSUPP;
+		goto err_put;
+	}
 
 	if (!(f.file->f_mode & FMODE_CAN_READ)) {
 		err = -EPERM;

@@ -2580,6 +2580,10 @@ static const struct bpf_func_proto *
 sk_filter_func_proto(enum bpf_func_id func_id)
 {
 	switch (func_id) {
+	case BPF_FUNC_ringbuf_output:
+		return capable(CAP_SYS_ADMIN) ? &bpf_ringbuf_output_proto : NULL;
+	case BPF_FUNC_ringbuf_query:
+		return capable(CAP_SYS_ADMIN) ? &bpf_ringbuf_query_proto : NULL;
 	case BPF_FUNC_map_lookup_elem:
 		return &bpf_map_lookup_elem_proto;
 	case BPF_FUNC_map_update_elem:
