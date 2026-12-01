@@ -99,6 +99,8 @@ jobs:
           cp out/.config artifacts/kernel.config
           cp out/ksu-version.txt artifacts/ksu-version.txt
           cp scripts/a20s/zram-writeback.sh scripts/a20s/ZRAM-WRITEBACK.md scripts/a20s/MOPS-EMU.md scripts/a20s/BUILD-VALIDATION.md artifacts/
+          grep -Fxq CONFIG_ARM64_LEGACY_ISA_EMULATION=y artifacts/kernel.config
+          test -s out/arch/arm64/kernel/isa_emu.o
           grep -Fxq CONFIG_ARM64_MOPS_EMULATION=y artifacts/kernel.config
           grep -Fxq '# CONFIG_ARM64_SVE_EMULATION is not set' artifacts/kernel.config
           sh -n artifacts/zram-writeback.sh
