@@ -20,6 +20,8 @@ on:
       - 'fs/file.c'
       - 'fs/fcntl.c'
       - 'fs/eventpoll.c'
+      - 'mm/oom_kill.c'
+      - 'scripts/a20s/kernel-capabilities.py'
       - 'include/linux/syscalls.h'
       - 'include/linux/compat.h'
       - 'include/uapi/asm-generic/unistd.h'
@@ -110,7 +112,7 @@ jobs:
           bash -n artifacts/collect-boot-evidence.sh
           printf '%s\n' "$GITHUB_SHA" > artifacts/source-commit.txt
           cat out/include/config/kernel.release > artifacts/kernel-release.txt
-          for symbol in sys_close_range sys_epoll_pwait2 compat_sys_epoll_pwait2 sys_pidfd_open sys_pidfd_send_signal cgroup_bpf_query; do
+          for symbol in sys_close_range sys_epoll_pwait2 compat_sys_epoll_pwait2 sys_pidfd_open sys_pidfd_send_signal sys_process_mrelease cgroup_bpf_query; do
             grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing linked ABI symbol: $symbol"; exit 1; }
           done
           cc -Wall -Wextra -Werror -fsyntax-only scripts/a20s/modern-abi-smoke.c
