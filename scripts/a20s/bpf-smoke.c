@@ -17,13 +17,31 @@ static int test(enum bpf_map_type type)
 {
     union bpf_attr a = {0};
     uint32_t key = 7, value = 42, result = 0;
-    int fd, duplicate = -1, rc = 1;
+    int fd, duplicate = -1, by_id = -1, rc = 1;
+    struct bpf_map_info info = {0};
     a.map_type = type;
     a.key_size = sizeof(key);
     a.value_size = sizeof(value);
     a.max_entries = 8;
     fd = bpf_call(BPF_MAP_CREATE, &a);
     if (fd < 0) { perror("map create"); return 1; }
+    memset(&a, 0, sizeof(a));
+    a.info.bpf_fd = fd;
+    a.info.info_len = sizeof(info);
+    a.info.info = (uintptr_t)&info;
+    if (bpf_call(BPF_OBJ_GET_INFO_BY_FD, &a) || !info.id ||
+        info.type != (uint32_t)type || info.max_entries != 8) {
+        fprintf(stderr, "map metadata mismatch\n"); goto out;
+    }
+    memset(&a, 0, sizeof(a));
+    a.map_id = info.id;
+    by_id = bpf_call(BPF_MAP_GET_FD_BY_ID, &a);
+    if (by_id < 0) { perror("map get by ID"); goto out; }
+    memset(&a, 0, sizeof(a));
+    a.start_id = info.id - 1;
+    if (bpf_call(BPF_MAP_GET_NEXT_ID, &a) || a.next_id != info.id) {
+        fprintf(stderr, "map ID enumeration mismatch\n"); goto out;
+    }
     memset(&a, 0, sizeof(a));
     a.map_fd = fd;
     a.key = (uintptr_t)&key;
@@ -56,6 +74,7 @@ static int test(enum bpf_map_type type)
     printf("PASS map type %d: update, freeze, duplicate fd, rejection and lookup\n", type);
     rc = 0;
 out:
+    if (by_id >= 0) close(by_id);
     if (duplicate >= 0) close(duplicate);
     close(fd);
     return rc;
@@ -87,7 +106,26 @@ static int test_relative_read(enum bpf_prog_type type, int expected)
     a.log_level = 1;
     fd = bpf_call(BPF_PROG_LOAD, &a);
     saved_errno = errno;
-    if (fd >= 0) close(fd);
+    if (fd >= 0) {
+        struct bpf_prog_info info = {0};
+        int reopened;
+        memset(&a, 0, sizeof(a));
+        a.info.bpf_fd = fd;
+        a.info.info_len = sizeof(info);
+        a.info.info = (uintptr_t)&info;
+        if (bpf_call(BPF_OBJ_GET_INFO_BY_FD, &a) || !info.id ||
+            info.type != (uint32_t)type) {
+            close(fd);
+            fprintf(stderr, "program metadata mismatch\n");
+            return 1;
+        }
+        memset(&a, 0, sizeof(a));
+        a.prog_id = info.id;
+        reopened = bpf_call(BPF_PROG_GET_FD_BY_ID, &a);
+        close(fd);
+        if (reopened < 0) { perror("program get by ID"); return 1; }
+        close(reopened);
+    }
     if (expected ? fd < 0 : (fd >= 0 || saved_errno != EINVAL)) {
         fprintf(stderr, "FAIL header-relative read: type %d, fd %d, errno %d: %s\n",
                 type, fd, saved_errno, log);
@@ -100,6 +138,8 @@ static int test_relative_read(enum bpf_prog_type type, int expected)
 
 int main(void)
 {
+    _Static_assert(BPF_PROG_QUERY == 16 && BPF_MAP_GET_FD_BY_ID == 14,
+                   "BPF object command ABI mismatch");
     _Static_assert(BPF_MAP_FREEZE == 22, "BPF syscall ABI mismatch");
     _Static_assert(BPF_FUNC_skb_load_bytes_relative == 68, "BPF helper ABI mismatch");
     _Static_assert(BPF_HDR_START_MAC == 0 && BPF_HDR_START_NET == 1,
