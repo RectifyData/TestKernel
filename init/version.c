@@ -29,7 +29,11 @@ struct uts_namespace init_uts_ns = {
 	.name = {
 		.sysname	= UTS_SYSNAME,
 		.nodename	= UTS_NODENAME,
+#ifdef CONFIG_A20S_ANDROID_54_UTS_COMPAT
+		.release	= "5.4.0-a20s-compat",
+#else
 		.release	= UTS_RELEASE,
+#endif
 		.version	= UTS_VERSION,
 		.machine	= UTS_MACHINE,
 		.domainname	= UTS_DOMAINNAME,
