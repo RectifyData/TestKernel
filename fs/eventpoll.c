@@ -2170,7 +2170,7 @@ struct epoll_timespec64 {
 static int epoll_pwait2_common(int epfd, struct epoll_event __user *events,
 			      int maxevents,
 			      const struct epoll_timespec64 __user *timeout,
-			      const sigset_t *mask)
+			      sigset_t *mask)
 {
 	struct epoll_timespec64 user_ts;
 	struct timespec64 ts, now, end, *deadline = NULL;
