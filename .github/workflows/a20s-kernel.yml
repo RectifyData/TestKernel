@@ -38,6 +38,7 @@ on:
       - 'init/Kconfig'
       - 'scripts/a20s/bpf-smoke.c'
       - 'arch/arm64/configs/a20s_eur_open_defconfig'
+      - 'arch/arm64/configs/a20s_gsi.config'
       - '.github/workflows/a20s-kernel.yml'
 
 concurrency:
@@ -121,6 +122,9 @@ jobs:
           cp out/ksu-version.txt artifacts/ksu-version.txt
           cp scripts/a20s/zram-writeback.sh scripts/a20s/ZRAM-WRITEBACK.md scripts/a20s/MOPS-EMU.md scripts/a20s/BUILD-VALIDATION.md artifacts/
           # Reject a release that would cause enforcing Android init to abort.
+          for setting in CONFIG_BLK_CGROUP=y CONFIG_CFQ_GROUP_IOSCHED=y CONFIG_BLK_DEV_THROTTLING=y; do
+            grep -Fxq "$setting" artifacts/kernel.config
+          done
           grep -Fxq CONFIG_SECURITY_SELINUX=y artifacts/kernel.config
           grep -Fxq CONFIG_SECURITY_SELINUX_DEVELOP=y artifacts/kernel.config
           grep -Fxq '# CONFIG_SECURITY_SELINUX_GSI_PERMISSIVE is not set' artifacts/kernel.config

@@ -25,6 +25,9 @@
 #include <linux/filter.h>
 #include <linux/version.h>
 #include <linux/idr.h>
+#include <linux/sched.h>
+#include <linux/ratelimit.h>
+#include <linux/string.h>
 
 #define BPF_OBJ_FLAG_MASK   (BPF_F_RDONLY | BPF_F_WRONLY)
 
@@ -1421,19 +1424,31 @@ static int bpf_obj_get_info_by_fd(const union bpf_attr *attr,
 	return err;
 }
 
+/* Report loader failures without changing syscall results or policy checks. */
+static int a20s_bpf_loader_result(int cmd, int ret)
+{
+	if (ret < 0 &&
+	    (!strcmp(current->comm, "bpfloader") ||
+	     !strcmp(current->comm, "netbpfload") ||
+	     !strcmp(current->comm, "NetBpfLoad")))
+		pr_info_ratelimited("a20s-bpf: %s cmd=%d errno=%d\n",
+				    current->comm, cmd, -ret);
+	return ret;
+}
+
 SYSCALL_DEFINE3(bpf, int, cmd, union bpf_attr __user *, uattr, unsigned int, size)
 {
 	union bpf_attr attr;
 	int err;
 
 	if (sysctl_unprivileged_bpf_disabled && !capable(CAP_SYS_ADMIN))
-		return -EPERM;
+		return a20s_bpf_loader_result(cmd, -EPERM);
 
 	if (!access_ok(VERIFY_READ, uattr, 1))
-		return -EFAULT;
+		return a20s_bpf_loader_result(cmd, -EFAULT);
 
 	if (size > PAGE_SIZE)	/* silly large */
-		return -E2BIG;
+		return a20s_bpf_loader_result(cmd, -E2BIG);
 
 	/* If we're handed a bigger struct than we know of,
 	 * ensure all the unknown bits are 0 - i.e. new
@@ -1451,9 +1466,9 @@ SYSCALL_DEFINE3(bpf, int, cmd, union bpf_attr __user *, uattr, unsigned int, siz
 		for (; addr < end; addr++) {
 			err = get_user(val, addr);
 			if (err)
-				return err;
+				return a20s_bpf_loader_result(cmd, err);
 			if (val)
-				return -E2BIG;
+				return a20s_bpf_loader_result(cmd, -E2BIG);
 		}
 		size = sizeof(attr);
 	}
@@ -1461,11 +1476,11 @@ SYSCALL_DEFINE3(bpf, int, cmd, union bpf_attr __user *, uattr, unsigned int, siz
 	/* copy attributes from user space, may be less than sizeof(bpf_attr) */
 	memset(&attr, 0, sizeof(attr));
 	if (copy_from_user(&attr, uattr, size) != 0)
-		return -EFAULT;
+		return a20s_bpf_loader_result(cmd, -EFAULT);
 
 	err = security_bpf(cmd, &attr, size);
 	if (err < 0)
-		return err;
+		return a20s_bpf_loader_result(cmd, err);
 
 	switch (cmd) {
 	case BPF_MAP_CREATE:
@@ -1534,5 +1549,5 @@ SYSCALL_DEFINE3(bpf, int, cmd, union bpf_attr __user *, uattr, unsigned int, siz
 		break;
 	}
 
-	return err;
+	return a20s_bpf_loader_result(cmd, err);
 }
