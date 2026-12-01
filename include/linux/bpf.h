@@ -69,6 +69,7 @@ struct bpf_map {
 	struct btf *btf;
 	u32 btf_key_type_id;
 	u32 btf_value_type_id;
+	u32 id;
 #ifdef CONFIG_SECURITY
 	void *security;
 #endif
@@ -198,6 +199,7 @@ struct bpf_prog_type_list {
 };
 
 struct bpf_prog_aux {
+	u32 id;
 	char name[BPF_OBJ_NAME_LEN];
 	atomic_t refcnt;
 	u32 used_map_cnt;
