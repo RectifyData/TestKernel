@@ -1,6 +1,15 @@
 name: A20s kernel
 on:
   workflow_dispatch:
+  push:
+    branches: [a20s-modern-backports]
+    paths:
+      - 'drivers/android/**'
+      - 'arch/arm64/kernel/*_emu.c'
+      - 'fs/verity/**'
+      - 'fs/f2fs/**'
+      - 'fs/erofs/**'
+      - '.github/workflows/a20s-kernel.yml'
 
 concurrency:
   group: a20s-kernel-${{ github.ref }}
