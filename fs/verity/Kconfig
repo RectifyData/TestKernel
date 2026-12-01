@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0
 
 config FS_VERITY
-	bool "FS Verity (read-only file-based authenticity protection)"
+	bool "FS Verity (experimental F2FS backport)"
+	depends on BLOCK && F2FS_FS && F2FS_FS_XATTR
 	select CRYPTO
 	# SHA-256 is selected as it's intended to be the default hash algorithm.
 	# To avoid bloat, other wanted algorithms must be selected explicitly.
@@ -9,7 +10,7 @@ config FS_VERITY
 	help
 	  This option enables fs-verity.  fs-verity is the dm-verity
 	  mechanism implemented at the file level.  On supported
-	  filesystems (currently EXT4 and F2FS), userspace can use an
+	  filesystems (F2FS only in this backport), userspace can use an
 	  ioctl to enable verity for a file, which causes the filesystem
 	  to build a Merkle tree for the file.  The filesystem will then
 	  transparently verify any data read from the file against the

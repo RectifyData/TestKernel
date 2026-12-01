@@ -72,7 +72,8 @@ static int pagecache_read(struct inode *inode, void *buf, size_t count,
 static int pagecache_write(struct inode *inode, const void *buf, size_t count,
 			   loff_t pos)
 {
-	if (pos + count > inode->i_sb->s_maxbytes)
+	if (pos < 0 || pos > inode->i_sb->s_maxbytes ||
+	    count > (u64)(inode->i_sb->s_maxbytes - pos))
 		return -EFBIG;
 
 	while (count) {

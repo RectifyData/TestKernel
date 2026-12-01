@@ -31,3 +31,7 @@ remain unported. No claim of current Android compatibility.
 
 ## Subsequent compatibility review
 Restored the pre-existing BPF hash-map read/write access flags that the older LRU patch accidentally excluded. No BPF ID or map-freeze interfaces were added: their donor series requires the missing program test-run, program tags and object lifetime prerequisites. Do not add only the UAPI constants.
+
+## F2FS integration follow-up
+
+The core and F2FS backend are now wired through Kconfig, Kbuild, inode state, descriptor xattrs, enable/measure ioctls, post-decryption verification, holes and metadata reads, and buffered-write restrictions. CONFIG_FS_VERITY is deliberately not enabled in the shipping GSI config. For an isolated test build, enable FS_VERITY, F2FS_FS and F2FS_FS_XATTR and run olddefconfig. Do not flash onto important data before enable/measure, tamper rejection, encrypted I/O, GC, recovery, and fault-injection tests pass. EXT4 integration is not included. Earlier staging-only status above is superseded by this integration, not by a runtime certification.

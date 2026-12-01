@@ -46,9 +46,11 @@ void f2fs_set_inode_flags(struct inode *inode)
 		new_fl |= S_DIRSYNC;
 	if (file_is_encrypt(inode))
 		new_fl |= S_ENCRYPTED;
+	if (file_is_verity(inode))
+		new_fl |= S_VERITY;
 	inode_set_flags(inode, new_fl,
 			S_SYNC|S_APPEND|S_IMMUTABLE|S_NOATIME|S_DIRSYNC|
-			S_ENCRYPTED);
+			S_ENCRYPTED|S_VERITY);
 }
 
 static void __get_inode_rdev(struct inode *inode, struct f2fs_inode *ri)
@@ -468,6 +470,12 @@ make_now:
 		goto bad_inode;
 	}
 	f2fs_set_inode_flags(inode);
+	if (IS_VERITY(inode) && (!IS_ENABLED(CONFIG_FS_VERITY) ||
+		!IS_ENABLED(CONFIG_F2FS_FS_XATTR) || !f2fs_sb_has_verity(F2FS_I_SB(inode)) ||
+		!S_ISREG(inode->i_mode) || f2fs_has_inline_data(inode))) {
+		ret = -EOPNOTSUPP;
+		goto bad_inode;
+	}
 	unlock_new_inode(inode);
 	trace_f2fs_iget(inode);
 	return inode;
