@@ -24,6 +24,7 @@ on:
       - 'include/uapi/linux/prctl.h'
       - 'include/uapi/linux/fcntl.h'
       - 'fs/file.c'
+      - 'fs/exec.c'
       - 'fs/fcntl.c'
       - 'fs/eventpoll.c'
       - 'mm/oom_kill.c'
