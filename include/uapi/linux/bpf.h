@@ -75,8 +75,13 @@ enum bpf_cmd {
 	BPF_OBJ_GET,
 	BPF_PROG_ATTACH,
 	BPF_PROG_DETACH,
-	/* Preserve upstream ABI numbering; commands 10-21 are not yet ported. */
+	/* Preserve upstream ABI numbering for unsupported commands. */
+	BPF_PROG_GET_NEXT_ID = 11,
+	BPF_MAP_GET_NEXT_ID = 12,
+	BPF_PROG_GET_FD_BY_ID = 13,
+	BPF_MAP_GET_FD_BY_ID = 14,
 	BPF_OBJ_GET_INFO_BY_FD = 15,
+	BPF_PROG_QUERY = 16,
 	BPF_BTF_LOAD = 18,
 	BPF_BTF_GET_FD_BY_ID = 19,
 	BPF_MAP_FREEZE = 22,
@@ -234,8 +239,23 @@ union bpf_attr {
 		__u32		attach_flags;
 	};
 	struct {
-		__u32 btf_id;
+		union {
+			__u32 start_id;
+			__u32 prog_id;
+			__u32 map_id;
+			__u32 btf_id;
+		};
+		__u32 next_id;
+		__u32 open_flags;
 	};
+	struct {
+		__u32 target_fd;
+		__u32 attach_type;
+		__u32 query_flags;
+		__u32 attach_flags;
+		__aligned_u64 prog_ids;
+		__u32 prog_cnt;
+	} query;
 	struct {
 		__u32 bpf_fd;
 		__u32 info_len;
@@ -248,6 +268,32 @@ union bpf_attr {
 		__u32 btf_log_size;
 		__u32 btf_log_level;
 	};
+} __attribute__((aligned(8)));
+
+#define BPF_F_QUERY_EFFECTIVE (1U << 0)
+
+/* Upstream layout, through the supported map BTF metadata. */
+struct bpf_map_info {
+	__u32 type;
+	__u32 id;
+	__u32 key_size;
+	__u32 value_size;
+	__u32 max_entries;
+	__u32 map_flags;
+	char name[BPF_OBJ_NAME_LEN];
+	__u32 ifindex;
+	__u32 btf_vmlinux_value_type_id;
+	__u64 netns_dev;
+	__u64 netns_ino;
+	__u32 btf_id;
+	__u32 btf_key_type_id;
+	__u32 btf_value_type_id;
+} __attribute__((aligned(8)));
+
+/* Supported initial prefix of the upstream program info structure. */
+struct bpf_prog_info {
+	__u32 type;
+	__u32 id;
 } __attribute__((aligned(8)));
 
 struct bpf_btf_info {
