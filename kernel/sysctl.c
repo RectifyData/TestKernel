@@ -65,6 +65,7 @@
 #include <linux/sched/sysctl.h>
 #include <linux/kexec.h>
 #include <linux/bpf.h>
+#include <linux/mutex.h>
 #include <linux/mount.h>
 
 #include <asm/uaccess.h>
@@ -288,6 +289,30 @@ static int max_sched_tunable_scaling = SCHED_TUNABLESCALING_END-1;
 #ifdef CONFIG_COMPACTION
 static int min_extfrag_threshold;
 static int max_extfrag_threshold = 1000;
+#endif
+
+#ifdef CONFIG_BPF_SYSCALL
+/* Keep state 1 irreversible; allow an already-enabled kernel to accept 0. */
+static DEFINE_MUTEX(bpf_sysctl_mutex);
+static int bpf_unpriv_sysctl(struct ctl_table *table, int write,
+			    void __user *buffer, size_t *lenp, loff_t *ppos)
+{
+	struct ctl_table local = *table;
+	int value, ret;
+
+	mutex_lock(&bpf_sysctl_mutex);
+	value = READ_ONCE(sysctl_unprivileged_bpf_disabled);
+	local.data = &value;
+	ret = proc_dointvec_minmax(&local, write, buffer, lenp, ppos);
+	if (!ret && write) {
+		if (sysctl_unprivileged_bpf_disabled == 1 && value != 1)
+			ret = -EPERM;
+		else
+			WRITE_ONCE(sysctl_unprivileged_bpf_disabled, value);
+	}
+	mutex_unlock(&bpf_sysctl_mutex);
+	return ret;
+}
 #endif
 
 static struct ctl_table kern_table[] = {
@@ -1348,9 +1373,8 @@ static struct ctl_table kern_table[] = {
 		.data		= &sysctl_unprivileged_bpf_disabled,
 		.maxlen		= sizeof(sysctl_unprivileged_bpf_disabled),
 		.mode		= 0644,
-		/* only handle a transition from default "0" to "1" */
-		.proc_handler	= proc_dointvec_minmax,
-		.extra1		= &one,
+		.proc_handler	= bpf_unpriv_sysctl,
+		.extra1		= &zero,
 		.extra2		= &one,
 	},
 #endif
