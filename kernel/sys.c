@@ -2375,6 +2375,23 @@ SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,
 		else
 			error = PR_MCE_KILL_DEFAULT;
 		break;
+	case PR_GET_AUXV: {
+		unsigned long snapshot[AT_VECTOR_SIZE];
+		unsigned long n;
+
+		if (arg4 || arg5 || !me->mm)
+			return -EINVAL;
+		n = min_t(unsigned long, arg3, sizeof(snapshot));
+		/* Match the existing writers' locking and snapshot before usercopy. */
+		down_read(&me->mm->mmap_sem);
+		task_lock(me);
+		memcpy(snapshot, me->mm->saved_auxv, sizeof(snapshot));
+		task_unlock(me);
+		up_read(&me->mm->mmap_sem);
+		if (n && copy_to_user((void __user *)arg2, snapshot, n))
+			return -EFAULT;
+		return sizeof(snapshot);
+	}
 	case PR_SET_MM:
 		error = prctl_set_mm(arg2, arg3, arg4, arg5);
 		break;
