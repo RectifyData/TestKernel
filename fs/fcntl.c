@@ -251,6 +251,17 @@ static long do_fcntl(int fd, unsigned int cmd, unsigned long arg,
 	long err = -EINVAL;
 
 	switch (cmd) {
+	case F_DUPFD_QUERY: {
+		struct fd other = fdget_raw((unsigned int)arg);
+
+		if (!other.file)
+			err = -EBADF;
+		else {
+			err = other.file == filp;
+			fdput(other);
+		}
+		break;
+	}
 	case F_DUPFD:
 		err = f_dupfd(arg, filp, 0);
 		break;
@@ -348,6 +359,7 @@ static long do_fcntl(int fd, unsigned int cmd, unsigned long arg,
 static int check_fcntl_cmd(unsigned cmd)
 {
 	switch (cmd) {
+	case F_DUPFD_QUERY:
 	case F_DUPFD:
 	case F_DUPFD_CLOEXEC:
 	case F_GETFD:
