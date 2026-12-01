@@ -61,8 +61,52 @@ out:
     return rc;
 }
 
+/* Check verifier dispatch without installing traffic filters on the device. */
+static int test_relative_read(enum bpf_prog_type type, int expected)
+{
+    static const char license[] = "GPL";
+    char log[16384] = {0};
+    struct bpf_insn insns[] = {
+        { .code = BPF_ALU64 | BPF_MOV | BPF_K, .dst_reg = 2, .imm = 0 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_X, .dst_reg = 3, .src_reg = 10 },
+        { .code = BPF_ALU64 | BPF_ADD | BPF_K, .dst_reg = 3, .imm = -8 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_K, .dst_reg = 4, .imm = 1 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_K, .dst_reg = 5, .imm = BPF_HDR_START_NET },
+        { .code = BPF_JMP | BPF_CALL, .imm = BPF_FUNC_skb_load_bytes_relative },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_K, .dst_reg = 0, .imm = 1 },
+        { .code = BPF_JMP | BPF_EXIT },
+    };
+    union bpf_attr a = {0};
+    int fd, saved_errno;
+    a.prog_type = type;
+    a.insn_cnt = sizeof(insns) / sizeof(insns[0]);
+    a.insns = (uintptr_t)insns;
+    a.license = (uintptr_t)license;
+    a.log_buf = (uintptr_t)log;
+    a.log_size = sizeof(log);
+    a.log_level = 1;
+    fd = bpf_call(BPF_PROG_LOAD, &a);
+    saved_errno = errno;
+    if (fd >= 0) close(fd);
+    if (expected ? fd < 0 : (fd >= 0 || saved_errno != EINVAL)) {
+        fprintf(stderr, "FAIL header-relative read: type %d, fd %d, errno %d: %s\n",
+                type, fd, saved_errno, log);
+        return 1;
+    }
+    printf("PASS header-relative verifier dispatch: type %d (%s)\n",
+           type, expected ? "allowed" : "rejected");
+    return 0;
+}
+
 int main(void)
 {
     _Static_assert(BPF_MAP_FREEZE == 22, "BPF syscall ABI mismatch");
-    return test(BPF_MAP_TYPE_HASH) | test(BPF_MAP_TYPE_LRU_HASH);
+    _Static_assert(BPF_FUNC_skb_load_bytes_relative == 68, "BPF helper ABI mismatch");
+    _Static_assert(BPF_HDR_START_MAC == 0 && BPF_HDR_START_NET == 1,
+                   "BPF header mode ABI mismatch");
+    return test(BPF_MAP_TYPE_HASH) | test(BPF_MAP_TYPE_LRU_HASH) |
+           test_relative_read(BPF_PROG_TYPE_SOCKET_FILTER, 1) |
+           test_relative_read(BPF_PROG_TYPE_CGROUP_SKB, 1) |
+           test_relative_read(BPF_PROG_TYPE_SCHED_CLS, 1) |
+           test_relative_read(BPF_PROG_TYPE_XDP, 0);
 }
