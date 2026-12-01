@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [a20s-modern-backports]
-    paths: ['.github/workflows/a20s-kernel.yml']
+    paths: ['.github/workflows/a20s-kernel.yml', 'fs/erofs/**']
 
 concurrency:
   group: a20s-kernel-${{ github.ref }}
