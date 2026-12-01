@@ -38,6 +38,26 @@ jobs:
         env:
           HOSTCFLAGS: -fcommon
         run: JOBS="$(nproc)" ./build_kernel.sh
+      - name: Compile experimental F2FS fs-verity in separate output tree
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        env:
+          HOSTCFLAGS: -fcommon
+        run: |
+          set -euo pipefail
+          testout="$RUNNER_TEMP/a20s-verity"
+          mkdir -p "$testout"
+          cp out/.config "$testout/.config"
+          scripts/config --file "$testout/.config" -e F2FS_FS -e F2FS_FS_XATTR -e FS_VERITY
+          args=(O="$testout" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" REAL_CC="$PWD/toolchain/llvm-arm-toolchain-ship/10.0/bin/clang" CLANG_TRIPLE=aarch64-linux-gnu- DTC_EXT="$PWD/tools/dtc" CONFIG_BUILD_ARM64_DT_OVERLAY=y)
+          make "${args[@]}" olddefconfig
+          for setting in CONFIG_F2FS_FS=y CONFIG_F2FS_FS_XATTR=y CONFIG_FS_VERITY=y; do
+            grep -Fxq "$setting" "$testout/.config"
+          done
+          make -j"$(nproc)" "${args[@]}" prepare scripts
+          make -j"$(nproc)" "${args[@]}" fs/verity/ fs/f2fs/
+          test -s "$testout/fs/verity/built-in.o"
+          test -s "$testout/fs/f2fs/built-in.o"
+          grep -Fxq '# CONFIG_FS_VERITY is not set' out/.config
       - name: Verify build outputs
         run: |
           mkdir artifacts
