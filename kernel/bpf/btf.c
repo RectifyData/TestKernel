@@ -12,6 +12,8 @@
 #include <linux/file.h>
 #include <linux/uaccess.h>
 #include <linux/kernel.h>
+#include <linux/kallsyms.h>
+#include <linux/mm.h>
 #include <linux/idr.h>
 #include <linux/sort.h>
 #include <linux/bpf.h>
