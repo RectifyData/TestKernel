@@ -19,6 +19,7 @@
 #define TEST_CLOSE_RANGE 436
 #define TEST_EPOLL_PWAIT2 441
 #define TEST_PIDFD_OPEN 434
+#define TEST_PROCESS_MRELEASE 448
 #define TEST_PIDFD_SEND_SIGNAL 424
 static void check(int ok, const char *what)
 {
@@ -58,6 +59,14 @@ int main(void)
     check(pidfd >= 0, "pidfd_open");
     check(syscall(TEST_PIDFD_SEND_SIGNAL, pidfd, 0, NULL, 0U) == 0,
           "pidfd_send_signal existence check");
+    check(syscall(TEST_PROCESS_MRELEASE, pidfd, 1U) == -1 &&
+          errno == EINVAL, "process_mrelease invalid flags");
+    check(syscall(TEST_PROCESS_MRELEASE, -1, 0U) == -1 &&
+          errno == EBADF, "process_mrelease invalid fd");
+    check(syscall(TEST_PROCESS_MRELEASE, fd, 0U) == -1 &&
+          errno == EBADF, "process_mrelease rejects non-pidfd");
+    check(syscall(TEST_PROCESS_MRELEASE, pidfd, 0U) == -1 &&
+          errno == EINVAL, "process_mrelease must not reap a live process");
     close(pidfd);
     close(ep);
     close(independent);
