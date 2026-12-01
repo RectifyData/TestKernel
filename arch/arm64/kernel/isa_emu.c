@@ -6,6 +6,7 @@
  */
 #include <linux/init.h>
 #include <linux/kernel.h>
+#include <linux/mm.h>
 #include <linux/sched.h>
 #include <linux/signal.h>
 #include <linux/uaccess.h>
@@ -23,7 +24,8 @@
  * ordering than relaxed, acquire-only, release-only or RCpc is intentional.
  * One attempt per trap; on monitor contention retry the original PC in EL0.
  * Faultable accesses use the same uaccess/extable pattern as asm/futex.h.
- * Do not disable page faults: private writable mappings may require COW.
+ * The handler holds mmap_sem and disables page faults during the access.
+ * Resolve demand paging/COW outside the fault-disabled section and retry.
  */
 #define LSE_ATTEMPT(reg, suffix, expr) do {                         \
 	uaccess_enable();                                          \
@@ -64,7 +66,7 @@
 	case 3: LSE_ATTEMPT(reg, suffix, LSE_BINARY(reg, "orr")); break; \
 	case 8: LSE_ATTEMPT(reg, suffix, LSE_SWAP(reg)); break;     \
 	case 16: LSE_ATTEMPT(reg, suffix, LSE_CAS(reg)); break;     \
-	default: return 1;                                        \
+	default: status = -EINVAL; break;                         \
 	}                                                         \
 } while (0)
 
@@ -94,7 +96,10 @@ static int isa_emu_handler(struct pt_regs *regs, u32 insn)
 {
 	unsigned int size = 1U << (insn >> 30);
 	unsigned int rn = (insn >> 5) & 31, rs = (insn >> 16) & 31;
-	unsigned int rt = insn & 31, dst = rt, op = 0;
+	unsigned int rt = insn & 31, dst = rt, op = 0, attempt;
+	struct mm_struct *mm = current->mm;
+	struct vm_area_struct *vma;
+	unsigned long required;
 	unsigned long addr, base, mask;
 	unsigned long old = 0, newval, src = 0, expected = 0;
 	void __user *ptr;
@@ -102,7 +107,7 @@ static int isa_emu_handler(struct pt_regs *regs, u32 insn)
 	bool rcpc = (insn & RCPC_MASK) == RCPC_VAL;
 
 	if (!user_mode(regs) || compat_user_mode(regs) ||
-	    !segment_eq(get_fs(), USER_DS))
+	    !mm || !segment_eq(get_fs(), USER_DS))
 		return 1;
 
 	mask = ~0UL >> (64 - size * 8);
@@ -137,21 +142,50 @@ static int isa_emu_handler(struct pt_regs *regs, u32 insn)
 	}
 	ptr = __uaccess_mask_ptr(ptr);
 
-	if (rcpc) {
-		switch (size) {
-		case 1: RCPC_LOAD("w", "b"); break;
-		case 2: RCPC_LOAD("w", "h"); break;
-		case 4: RCPC_LOAD("w", ""); break;
-		case 8: RCPC_LOAD("x", ""); break;
+	/* EL1 loads can otherwise read execute-only mappings on some CPUs.
+	 * Keep mprotect/munmap from racing the permission check and exclude
+	 * device/PFN mappings: these are not ordinary atomic userspace RAM.
+	 */
+	required = rcpc ? VM_READ : (VM_READ | VM_WRITE);
+	down_read(&mm->mmap_sem);
+	for (attempt = 0; attempt < 2; ++attempt) {
+		vma = find_vma(mm, addr);
+		if (!vma || addr < vma->vm_start ||
+		    size > vma->vm_end - addr ||
+		    (vma->vm_flags & required) != required ||
+		    (vma->vm_flags & (VM_IO | VM_PFNMAP | VM_MIXEDMAP))) {
+			status = -EFAULT;
+			break;
 		}
-	} else {
-		switch (size) {
-		case 1: LSE_DISPATCH("w", "b"); break;
-		case 2: LSE_DISPATCH("w", "h"); break;
-		case 4: LSE_DISPATCH("w", ""); break;
-		case 8: LSE_DISPATCH("x", ""); break;
+		status = 0;
+		pagefault_disable();
+		if (rcpc) {
+			switch (size) {
+			case 1: RCPC_LOAD("w", "b"); break;
+			case 2: RCPC_LOAD("w", "h"); break;
+			case 4: RCPC_LOAD("w", ""); break;
+			case 8: RCPC_LOAD("x", ""); break;
+			}
+		} else {
+			switch (size) {
+			case 1: LSE_DISPATCH("w", "b"); break;
+			case 2: LSE_DISPATCH("w", "h"); break;
+			case 4: LSE_DISPATCH("w", ""); break;
+			case 8: LSE_DISPATCH("x", ""); break;
+			}
 		}
+		pagefault_enable();
+		if (status != -EFAULT || attempt != 0)
+			break;
+		/* As in the 4.9 futex fault-in path, mmap_sem stays held. */
+		status = fixup_user_fault(current, mm, addr,
+					 rcpc ? 0 : FAULT_FLAG_WRITE, NULL);
+		if (status)
+			break;
 	}
+	up_read(&mm->mmap_sem);
+	if (status == -EINVAL)
+		return 1;
 	if (status < 0)
 		goto fault;
 	if (status)
