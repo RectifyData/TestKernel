@@ -24,6 +24,7 @@
 #include <linux/license.h>
 #include <linux/filter.h>
 #include <linux/version.h>
+#include <linux/idr.h>
 
 #define BPF_OBJ_FLAG_MASK   (BPF_F_RDONLY | BPF_F_WRONLY)
 
@@ -32,6 +33,32 @@ DEFINE_PER_CPU(int, bpf_prog_active);
 int sysctl_unprivileged_bpf_disabled __read_mostly;
 
 static LIST_HEAD(bpf_map_types);
+static DEFINE_IDR(bpf_map_idr);
+static DEFINE_IDR(bpf_prog_idr);
+static DEFINE_SPINLOCK(bpf_id_lock);
+
+static int bpf_alloc_object_id(struct idr *idr, void *object, u32 *id)
+{
+	int ret;
+
+	idr_preload(GFP_KERNEL);
+	spin_lock_bh(&bpf_id_lock);
+	ret = idr_alloc_cyclic(idr, object, 1, INT_MAX, GFP_NOWAIT);
+	if (ret > 0)
+		*id = ret;
+	spin_unlock_bh(&bpf_id_lock);
+	idr_preload_end();
+	return ret < 0 ? ret : 0;
+}
+
+static void bpf_free_object_id(struct idr *idr, u32 id)
+{
+	if (!id)
+		return;
+	spin_lock_bh(&bpf_id_lock);
+	idr_remove(idr, id);
+	spin_unlock_bh(&bpf_id_lock);
+}
 
 static struct bpf_map *find_and_alloc_map(union bpf_attr *attr)
 {
@@ -146,6 +173,7 @@ static void bpf_map_put_uref(struct bpf_map *map)
 void bpf_map_put(struct bpf_map *map)
 {
 	if (atomic_dec_and_test(&map->refcnt)) {
+		bpf_free_object_id(&bpf_map_idr, map->id);
 		INIT_WORK(&map->work, bpf_map_free_deferred);
 		schedule_work(&map->work);
 	}
@@ -388,10 +416,13 @@ static int map_create(union bpf_attr *attr)
 	if (err)
 		goto free_map_sec;
 
+	err = bpf_alloc_object_id(&bpf_map_idr, map, &map->id);
+	if (err)
+		goto free_map;
+
 	err = bpf_map_new_fd(map, f_flags);
 	if (err < 0)
-		/* failed to allocate fd */
-		goto free_map;
+		bpf_map_put_with_uref(map);
 
 	return err;
 
@@ -880,8 +911,10 @@ static void __bpf_prog_put_rcu(struct rcu_head *rcu)
 
 void bpf_prog_put(struct bpf_prog *prog)
 {
-	if (atomic_dec_and_test(&prog->aux->refcnt))
+	if (atomic_dec_and_test(&prog->aux->refcnt)) {
+		bpf_free_object_id(&bpf_prog_idr, prog->aux->id);
 		call_rcu(&prog->aux->rcu, __bpf_prog_put_rcu);
+	}
 }
 EXPORT_SYMBOL_GPL(bpf_prog_put);
 
@@ -1048,10 +1081,13 @@ static int bpf_prog_load(union bpf_attr *attr)
 	if (err < 0)
 		goto free_used_maps;
 
+	err = bpf_alloc_object_id(&bpf_prog_idr, prog, &prog->aux->id);
+	if (err)
+		goto free_used_maps;
+
 	err = bpf_prog_new_fd(prog);
 	if (err < 0)
-		/* failed to allocate fd */
-		goto free_used_maps;
+		bpf_prog_put(prog);
 
 	return err;
 
@@ -1175,6 +1211,26 @@ static int bpf_prog_detach(const union bpf_attr *attr)
 	cgroup_put(cgrp);
 	return ret;
 }
+#define BPF_PROG_QUERY_LAST_FIELD query.prog_cnt
+static int bpf_prog_query(const union bpf_attr *attr,
+			  union bpf_attr __user *uattr)
+{
+	struct cgroup *cgrp;
+	int ret;
+
+	if (!capable(CAP_NET_ADMIN))
+		return -EPERM;
+	if (CHECK_ATTR(BPF_PROG_QUERY) ||
+	    attr->query.query_flags & ~BPF_F_QUERY_EFFECTIVE ||
+	    attr->query.attach_type >= MAX_BPF_ATTACH_TYPE)
+		return -EINVAL;
+	cgrp = cgroup_get_from_fd(attr->query.target_fd);
+	if (IS_ERR(cgrp))
+		return PTR_ERR(cgrp);
+	ret = cgroup_bpf_query(cgrp, attr, uattr);
+	cgroup_put(cgrp);
+	return ret;
+}
 #endif /* CONFIG_CGROUP_BPF */
 
 #define BPF_BTF_LOAD_LAST_FIELD btf_log_level
@@ -1198,6 +1254,133 @@ static int bpf_btf_get_fd_by_id(const union bpf_attr *attr)
 }
 
 #define BPF_OBJ_GET_INFO_BY_FD_LAST_FIELD info.info
+#define BPF_PROG_GET_NEXT_ID_LAST_FIELD next_id
+#define BPF_MAP_GET_NEXT_ID_LAST_FIELD next_id
+#define BPF_PROG_GET_FD_BY_ID_LAST_FIELD prog_id
+#define BPF_MAP_GET_FD_BY_ID_LAST_FIELD open_flags
+
+static int bpf_get_next_id(const union bpf_attr *attr,
+			    union bpf_attr __user *uattr, bool map)
+{
+	struct idr *idr = map ? &bpf_map_idr : &bpf_prog_idr;
+	int id;
+	void *object;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (CHECK_ATTR(BPF_PROG_GET_NEXT_ID) || attr->start_id >= INT_MAX)
+		return -EINVAL;
+
+	id = attr->start_id + 1;
+	spin_lock_bh(&bpf_id_lock);
+	object = idr_get_next(idr, &id);
+	spin_unlock_bh(&bpf_id_lock);
+	if (!object)
+		return -ENOENT;
+	return put_user(id, &uattr->next_id);
+}
+
+static int bpf_prog_get_fd_by_id(const union bpf_attr *attr)
+{
+	struct bpf_prog *prog;
+	int fd;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (CHECK_ATTR(BPF_PROG_GET_FD_BY_ID) || attr->prog_id >= INT_MAX)
+		return -EINVAL;
+	spin_lock_bh(&bpf_id_lock);
+	prog = idr_find(&bpf_prog_idr, attr->prog_id);
+	if (prog && !atomic_inc_not_zero(&prog->aux->refcnt))
+		prog = NULL;
+	spin_unlock_bh(&bpf_id_lock);
+	if (!prog)
+		return -ENOENT;
+	if (atomic_read(&prog->aux->refcnt) > BPF_MAX_REFCNT) {
+		bpf_prog_put(prog);
+		return -EBUSY;
+	}
+	fd = bpf_prog_new_fd(prog);
+	if (fd < 0)
+		bpf_prog_put(prog);
+	return fd;
+}
+
+static int bpf_map_get_fd_by_id(const union bpf_attr *attr)
+{
+	struct bpf_map *map;
+	int fd, flags;
+	bool uref = false;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (CHECK_ATTR(BPF_MAP_GET_FD_BY_ID) || attr->map_id >= INT_MAX ||
+	    attr->open_flags & ~BPF_OBJ_FLAG_MASK)
+		return -EINVAL;
+	flags = bpf_get_file_flag(attr->open_flags);
+	if (flags < 0)
+		return flags;
+	spin_lock_bh(&bpf_id_lock);
+	map = idr_find(&bpf_map_idr, attr->map_id);
+	if (map && !atomic_inc_not_zero(&map->refcnt))
+		map = NULL;
+	if (map)
+		uref = atomic_inc_not_zero(&map->usercnt);
+	spin_unlock_bh(&bpf_id_lock);
+	if (!map)
+		return -ENOENT;
+	if (!uref) {
+		bpf_map_put(map);
+		return -ENOENT;
+	}
+	if (atomic_read(&map->refcnt) > BPF_MAX_REFCNT) {
+		bpf_map_put_with_uref(map);
+		return -EBUSY;
+	}
+	fd = bpf_map_new_fd(map, flags);
+	if (fd < 0)
+		bpf_map_put_with_uref(map);
+	return fd;
+}
+
+static int bpf_copy_object_info(const union bpf_attr *attr,
+				union bpf_attr __user *uattr,
+				const void *info, u32 len)
+{
+	u32 n = min(attr->info.info_len, len);
+	if (copy_to_user(u64_to_ptr(attr->info.info), info, n) ||
+	    put_user(n, &uattr->info.info_len))
+		return -EFAULT;
+	return 0;
+}
+
+static int bpf_map_info(const struct bpf_map *map, const union bpf_attr *attr,
+			union bpf_attr __user *uattr)
+{
+	struct bpf_map_info info = {};
+	info.type = map->map_type;
+	info.id = map->id;
+	info.key_size = map->key_size;
+	info.value_size = map->value_size;
+	info.max_entries = map->max_entries;
+	info.map_flags = map->map_flags;
+	memcpy(info.name, map->name, sizeof(info.name));
+	if (map->btf) {
+		info.btf_id = btf_id(map->btf);
+		info.btf_key_type_id = map->btf_key_type_id;
+		info.btf_value_type_id = map->btf_value_type_id;
+	}
+	return bpf_copy_object_info(attr, uattr, &info, sizeof(info));
+}
+
+static int bpf_prog_info(const struct bpf_prog *prog, const union bpf_attr *attr,
+			 union bpf_attr __user *uattr)
+{
+	struct bpf_prog_info info = {};
+	info.type = prog->type;
+	info.id = prog->aux->id;
+	return bpf_copy_object_info(attr, uattr, &info, sizeof(info));
+}
 static int bpf_obj_get_info_by_fd(const union bpf_attr *attr,
 				  union bpf_attr __user *uattr)
 {
@@ -1210,6 +1393,10 @@ static int bpf_obj_get_info_by_fd(const union bpf_attr *attr,
 		return -EBADF;
 	if (f.file->f_op == &btf_fops)
 		err = btf_get_info_by_fd(f.file->private_data, attr, uattr);
+	else if (f.file->f_op == &bpf_map_fops)
+		err = bpf_map_info(f.file->private_data, attr, uattr);
+	else if (f.file->f_op == &bpf_prog_fops)
+		err = bpf_prog_info(f.file->private_data, attr, uattr);
 	fdput(f);
 	return err;
 }
@@ -1282,6 +1469,18 @@ SYSCALL_DEFINE3(bpf, int, cmd, union bpf_attr __user *, uattr, unsigned int, siz
 	case BPF_BTF_GET_FD_BY_ID:
 		err = bpf_btf_get_fd_by_id(&attr);
 		break;
+	case BPF_PROG_GET_NEXT_ID:
+		err = bpf_get_next_id(&attr, uattr, false);
+		break;
+	case BPF_MAP_GET_NEXT_ID:
+		err = bpf_get_next_id(&attr, uattr, true);
+		break;
+	case BPF_PROG_GET_FD_BY_ID:
+		err = bpf_prog_get_fd_by_id(&attr);
+		break;
+	case BPF_MAP_GET_FD_BY_ID:
+		err = bpf_map_get_fd_by_id(&attr);
+		break;
 	case BPF_OBJ_GET_INFO_BY_FD:
 		err = bpf_obj_get_info_by_fd(&attr, uattr);
 		break;
@@ -1304,6 +1503,9 @@ SYSCALL_DEFINE3(bpf, int, cmd, union bpf_attr __user *, uattr, unsigned int, siz
 		break;
 	case BPF_PROG_DETACH:
 		err = bpf_prog_detach(&attr);
+		break;
+	case BPF_PROG_QUERY:
+		err = bpf_prog_query(&attr, uattr);
 		break;
 #endif
 
