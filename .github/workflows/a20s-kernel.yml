@@ -1,9 +1,6 @@
 name: A20s kernel
 on:
   workflow_dispatch:
-  push:
-    branches: [a20s-modern-backports]
-    paths: ['.github/workflows/a20s-kernel.yml', 'fs/erofs/**']
 
 concurrency:
   group: a20s-kernel-${{ github.ref }}
@@ -34,6 +31,9 @@ jobs:
           echo "CROSS_COMPILE=$tc/bin/aarch64-linux-android-" >> "$GITHUB_ENV"
       - name: Test MOPS and SVE emulator subsets with host stubs
         run: bash scripts/a20s/test-mops-emu.sh
+      - name: Check BPF smoke test source
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        run: cc -Wall -Wextra -Werror -fsyntax-only scripts/a20s/bpf-smoke.c
       - name: Compile kernel
         env:
           HOSTCFLAGS: -fcommon
@@ -79,11 +79,12 @@ jobs:
           grep -Fxq 'CONFIG_EROFS_FS_ZIP=y' artifacts/kernel.config
           grep -Fxq 'CONFIG_CGROUPS=y' artifacts/kernel.config
           grep -Fxq 'CONFIG_CPUSETS=y' artifacts/kernel.config
-          for symbol in bpf_lru_init htab_lru_ops htab_lru_percpu_ops erofs_fs_type; do
+          for symbol in bpf_lru_init htab_lru_ops htab_lru_percpu_ops erofs_fs_type erofs_lz4_decompress_safe_partial; do
             grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing staged backport symbol: $symbol"; exit 1; }
           done
-          printf '%s\n' 'EROFS and LRU code linked; cpuset enabled. Runtime untested. fs-verity not enabled.' > artifacts/backport-verification.txt
-          cp scripts/a20s/{BACKPORTS,CGROUP-BACKPORT,FSVERITY-BACKPORT}.md artifacts/
+          printf '%s\n' 'EROFS and LRU code linked; cpuset enabled. Map freeze included in source; runtime untested. fs-verity not enabled.' > artifacts/backport-verification.txt
+          cp scripts/a20s/{BACKPORTS,CGROUP-BACKPORT,FSVERITY-BACKPORT,BPF-FREEZE,MANUAL-BUILD}.md artifacts/
+          cp scripts/a20s/bpf-smoke.c artifacts/
       - name: Attempt verified AnyKernel3 repack
         if: github.ref == 'refs/heads/main'
         env:

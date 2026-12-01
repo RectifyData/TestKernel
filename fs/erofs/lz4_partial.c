@@ -33,11 +33,9 @@
 /*-************************************
  *	Dependencies
  **************************************/
+#include <linux/kernel.h>
 #include "lz4_partial.h"
 #include "lz4_partial_defs.h"
-#include <linux/init.h>
-#include <linux/module.h>
-#include <linux/kernel.h>
 #include <asm/unaligned.h>
 
 /*-*****************************
@@ -457,6 +455,9 @@ _output_error:
 int erofs_lz4_decompress_safe_partial(const u8 *src, u8 *dst,
 	int compressedSize, int targetOutputSize, int dstCapacity)
 {
+	if (!src || !dst || compressedSize <= 0 ||
+	    targetOutputSize < 0 || dstCapacity < 0)
+		return -1;
 	dstCapacity = min(targetOutputSize, dstCapacity);
 	return LZ4_decompress_generic((const char *)src, (char *)dst,
 				      compressedSize, dstCapacity,

@@ -832,7 +832,12 @@ static int z_erofs_decompress_pcluster(struct super_block *sb,
 		else
 			pagenr = z_erofs_onlinepage_index(page);
 
-		DBG_BUGON(pagenr >= nr_pages);
+		if (unlikely(pagenr >= nr_pages)) {
+			SetPageError(page);
+			z_erofs_onlinepage_endio(page);
+			err = -EFSCORRUPTED;
+			continue;
+		}
 
 		/*
 		 * currently EROFS doesn't support multiref(dedup),

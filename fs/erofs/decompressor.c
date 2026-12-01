@@ -168,15 +168,16 @@ static int z_erofs_lz4_decompress(struct z_erofs_decompress_req *rq, u8 *out,
 	ret = erofs_lz4_decompress_safe_partial(src + inputmargin, out,
 					  inlen, rq->outputsize,
 					  rq->outputsize);
-	if (ret < 0) {
-		erofs_err(rq->sb, "failed to decompress, in[%u, %u] out[%u]",
-			  inlen, inputmargin, rq->outputsize);
-		WARN_ON(1);
-		print_hex_dump(KERN_DEBUG, "[ in]: ", DUMP_PREFIX_OFFSET,
-			       16, 1, src + inputmargin, inlen, true);
-		print_hex_dump(KERN_DEBUG, "[out]: ", DUMP_PREFIX_OFFSET,
-			       16, 1, out, rq->outputsize, true);
+	/* The LZ4 API returns the number of decoded bytes; this filesystem
+	 * API returns zero on success. A short decode is an I/O error, not
+	 * valid data. Never dump possibly uninitialized output to the log.
+	 */
+	if (ret < 0 || (unsigned int)ret != rq->outputsize) {
+		erofs_err(rq->sb, "failed or short LZ4 decode: %d/%u",
+			  ret, rq->outputsize);
 		ret = -EIO;
+	} else {
+		ret = 0;
 	}
 
 	if (copied)
@@ -337,8 +338,15 @@ static int z_erofs_shifted_transform(const struct z_erofs_decompress_req *rq,
 int z_erofs_decompress(struct z_erofs_decompress_req *rq,
 		       struct list_head *pagepool)
 {
+
+	if (!rq->inputsize || !rq->outputsize ||
+	    rq->pageofs_out >= PAGE_SIZE ||
+	    rq->outputsize > INT_MAX - PAGE_SIZE)
+		return -EFSCORRUPTED;
 	if (rq->alg == Z_EROFS_COMPRESSION_SHIFTED)
 		return z_erofs_shifted_transform(rq, pagepool);
+	if (rq->alg != Z_EROFS_COMPRESSION_LZ4)
+		return -EOPNOTSUPP;
 	return z_erofs_decompress_generic(rq, pagepool);
 }
 
