@@ -195,6 +195,8 @@ jobs:
           test -s artifacts/A20s-KSU-3.4.0-AnyKernel3.zip
           unzip -tq artifacts/A20s-KSU-3.4.0-AnyKernel3.zip
           echo "Checksum-pinned AnyKernel3 template repacked; physical device boot untested. Experimental builds are not stable releases." > artifacts/installer-status.txt
+          printf 'Source commit: %s\nWorkflow run: %s/%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> artifacts/installer-status.txt
+          sha256sum artifacts/A20s-KSU-3.4.0-AnyKernel3.zip >> artifacts/installer-status.txt
           cd artifacts
           rm -f SHA256SUMS
           sha256sum * > SHA256SUMS
