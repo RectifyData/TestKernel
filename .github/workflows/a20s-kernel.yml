@@ -17,6 +17,9 @@ on:
       - 'include/linux/bpf*.h'
       - 'kernel/cgroup.c'
       - 'kernel/sys.c'
+      - 'kernel/sysctl.c'
+      - 'include/uapi/linux/prctl.h'
+      - 'include/uapi/linux/fcntl.h'
       - 'fs/file.c'
       - 'fs/fcntl.c'
       - 'fs/eventpoll.c'
@@ -155,6 +158,7 @@ jobs:
           done
           printf '%s\n' 'EROFS and LRU code linked; cpuset enabled. Required BPF networking config and helper symbols checked. BPF runtime untested. fs-verity not enabled.' > artifacts/backport-verification.txt
           cp scripts/a20s/{BACKPORTS,CGROUP-BACKPORT,FSVERITY-BACKPORT,BPF-FREEZE,MANUAL-BUILD}.md artifacts/
+          cc -Wall -Wextra -Werror -fsyntax-only scripts/a20s/bpf-smoke.c
           cp scripts/a20s/bpf-smoke.c artifacts/
       - name: Attempt verified AnyKernel3 repack
         if: github.ref == 'refs/heads/main'
