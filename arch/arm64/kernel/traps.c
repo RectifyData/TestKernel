@@ -450,6 +450,24 @@ static void force_signal_inject(int signal, int code, struct pt_regs *regs,
 		break;
 	}
 
+	/* PID 1 cannot recover from a fatal SIGILL. Preserve the precise
+	 * fault even with show_unhandled_signals disabled on Samsung builds.
+	 * Never skip the instruction or change signal delivery.
+	 */
+	if (signal == SIGILL && user_mode(regs) && is_global_init(current)) {
+		u32 instr;
+
+		pr_emerg("A20S INIT SIGILL: pc=%016lx pstate=%016lx compat=%d\n",
+			 instruction_pointer(regs), (unsigned long)regs->pstate,
+			 !!compat_user_mode(regs));
+		if (!compat_user_mode(regs) &&
+		    !get_user(instr, (u32 __user *)pc))
+			pr_emerg("A20S INIT SIGILL: opcode=%08x\n",
+				 le32_to_cpu(instr));
+		else
+			pr_emerg("A20S INIT SIGILL: A64 opcode unavailable\n");
+	}
+
 	if (unhandled_signal(current, signal) &&
 	    show_unhandled_signals_ratelimited()) {
 		pr_info("%s[%d]: %s: pc=%p\n",
