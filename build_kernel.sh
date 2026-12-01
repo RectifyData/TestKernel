@@ -48,11 +48,15 @@ for setting in CONFIG_ZRAM=y CONFIG_ZRAM_WRITEBACK=y CONFIG_ZRAM_WRITEBACK_MAX_M
 done
 grep -Fxq CONFIG_KSU=y "$out/.config"
 grep -Fxq CONFIG_KSU_MANUAL_HOOK=y "$out/.config"
-case "${SELINUX_BRINGUP:-1}" in
-  1) grep -Fxq CONFIG_SECURITY_SELINUX_GSI_PERMISSIVE=y "$out/.config" ;;
+# Normal Android init must be allowed to enable SELinux enforcement.
+# Locked permissive mode is an explicitly selected diagnostic profile only.
+case "${SELINUX_BRINGUP:-0}" in
   0) scripts/config --file "$out/.config" -d SECURITY_SELINUX_GSI_PERMISSIVE
      make "${args[@]}" olddefconfig
      grep -Fxq '# CONFIG_SECURITY_SELINUX_GSI_PERMISSIVE is not set' "$out/.config" ;;
+  1) scripts/config --file "$out/.config" -e SECURITY_SELINUX_GSI_PERMISSIVE
+     make "${args[@]}" olddefconfig
+     grep -Fxq CONFIG_SECURITY_SELINUX_GSI_PERMISSIVE=y "$out/.config" ;;
   *) echo "SELINUX_BRINGUP must be 0 or 1" >&2; exit 2 ;;
 esac
 for symbol in SECURITY_SELINUX SECURITY_SELINUX_DEVELOP OVERLAY_FS TMPFS TMPFS_POSIX_ACL TMPFS_XATTR BPF BPF_SYSCALL BPF_JIT CGROUP_BPF NETFILTER_XT_MATCH_BPF NET_CLS_BPF NET_ACT_BPF ANDROID_BINDER_IPC ASHMEM PSI MEMCG CGROUPS CGROUP_PIDS SECCOMP SECCOMP_FILTER EXT4_FS EXT4_FS_SECURITY EXT4_FS_POSIX_ACL FS_ENCRYPTION DM_CRYPT ION ION_MSM SYNC_FILE USB_CONFIGFS USB_CONFIGFS_F_FS USB_CONFIGFS_F_MTP USB_CONFIGFS_F_PTP COMPAT; do

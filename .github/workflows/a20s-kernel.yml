@@ -120,6 +120,10 @@ jobs:
           cp out/.config artifacts/kernel.config
           cp out/ksu-version.txt artifacts/ksu-version.txt
           cp scripts/a20s/zram-writeback.sh scripts/a20s/ZRAM-WRITEBACK.md scripts/a20s/MOPS-EMU.md scripts/a20s/BUILD-VALIDATION.md artifacts/
+          # Reject a release that would cause enforcing Android init to abort.
+          grep -Fxq CONFIG_SECURITY_SELINUX=y artifacts/kernel.config
+          grep -Fxq CONFIG_SECURITY_SELINUX_DEVELOP=y artifacts/kernel.config
+          grep -Fxq '# CONFIG_SECURITY_SELINUX_GSI_PERMISSIVE is not set' artifacts/kernel.config
           grep -Fxq CONFIG_ARM64_LEGACY_ISA_EMULATION=y artifacts/kernel.config
           test -s out/arch/arm64/kernel/isa_emu.o
           "${CROSS_COMPILE}as" -o "$RUNNER_TEMP/isa-smoke.o" scripts/a20s/isa-smoke.S
