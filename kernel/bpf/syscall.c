@@ -39,25 +39,27 @@ static DEFINE_SPINLOCK(bpf_id_lock);
 
 static int bpf_alloc_object_id(struct idr *idr, void *object, u32 *id)
 {
+	unsigned long irqflags;
 	int ret;
 
 	idr_preload(GFP_KERNEL);
-	spin_lock_bh(&bpf_id_lock);
+	spin_lock_irqsave(&bpf_id_lock, irqflags);
 	ret = idr_alloc_cyclic(idr, object, 1, INT_MAX, GFP_NOWAIT);
 	if (ret > 0)
 		*id = ret;
-	spin_unlock_bh(&bpf_id_lock);
+	spin_unlock_irqrestore(&bpf_id_lock, irqflags);
 	idr_preload_end();
 	return ret < 0 ? ret : 0;
 }
 
 static void bpf_free_object_id(struct idr *idr, u32 id)
 {
+	unsigned long irqflags;
 	if (!id)
 		return;
-	spin_lock_bh(&bpf_id_lock);
+	spin_lock_irqsave(&bpf_id_lock, irqflags);
 	idr_remove(idr, id);
-	spin_unlock_bh(&bpf_id_lock);
+	spin_unlock_irqrestore(&bpf_id_lock, irqflags);
 }
 
 static struct bpf_map *find_and_alloc_map(union bpf_attr *attr)
@@ -1262,6 +1264,7 @@ static int bpf_btf_get_fd_by_id(const union bpf_attr *attr)
 static int bpf_get_next_id(const union bpf_attr *attr,
 			    union bpf_attr __user *uattr, bool map)
 {
+	unsigned long irqflags;
 	struct idr *idr = map ? &bpf_map_idr : &bpf_prog_idr;
 	int id;
 	void *object;
@@ -1272,9 +1275,9 @@ static int bpf_get_next_id(const union bpf_attr *attr,
 		return -EINVAL;
 
 	id = attr->start_id + 1;
-	spin_lock_bh(&bpf_id_lock);
+	spin_lock_irqsave(&bpf_id_lock, irqflags);
 	object = idr_get_next(idr, &id);
-	spin_unlock_bh(&bpf_id_lock);
+	spin_unlock_irqrestore(&bpf_id_lock, irqflags);
 	if (!object)
 		return -ENOENT;
 	return put_user(id, &uattr->next_id);
@@ -1282,6 +1285,7 @@ static int bpf_get_next_id(const union bpf_attr *attr,
 
 static int bpf_prog_get_fd_by_id(const union bpf_attr *attr)
 {
+	unsigned long irqflags;
 	struct bpf_prog *prog;
 	int fd;
 
@@ -1289,11 +1293,11 @@ static int bpf_prog_get_fd_by_id(const union bpf_attr *attr)
 		return -EPERM;
 	if (CHECK_ATTR(BPF_PROG_GET_FD_BY_ID) || attr->prog_id >= INT_MAX)
 		return -EINVAL;
-	spin_lock_bh(&bpf_id_lock);
+	spin_lock_irqsave(&bpf_id_lock, irqflags);
 	prog = idr_find(&bpf_prog_idr, attr->prog_id);
 	if (prog && !atomic_inc_not_zero(&prog->aux->refcnt))
 		prog = NULL;
-	spin_unlock_bh(&bpf_id_lock);
+	spin_unlock_irqrestore(&bpf_id_lock, irqflags);
 	if (!prog)
 		return -ENOENT;
 	if (atomic_read(&prog->aux->refcnt) > BPF_MAX_REFCNT) {
@@ -1308,6 +1312,7 @@ static int bpf_prog_get_fd_by_id(const union bpf_attr *attr)
 
 static int bpf_map_get_fd_by_id(const union bpf_attr *attr)
 {
+	unsigned long irqflags;
 	struct bpf_map *map;
 	int fd, flags;
 	bool uref = false;
@@ -1320,13 +1325,13 @@ static int bpf_map_get_fd_by_id(const union bpf_attr *attr)
 	flags = bpf_get_file_flag(attr->open_flags);
 	if (flags < 0)
 		return flags;
-	spin_lock_bh(&bpf_id_lock);
+	spin_lock_irqsave(&bpf_id_lock, irqflags);
 	map = idr_find(&bpf_map_idr, attr->map_id);
 	if (map && !atomic_inc_not_zero(&map->refcnt))
 		map = NULL;
 	if (map)
 		uref = atomic_inc_not_zero(&map->usercnt);
-	spin_unlock_bh(&bpf_id_lock);
+	spin_unlock_irqrestore(&bpf_id_lock, irqflags);
 	if (!map)
 		return -ENOENT;
 	if (!uref) {
