@@ -98,6 +98,8 @@ static int test_relative_read(enum bpf_prog_type type, int expected)
     union bpf_attr a = {0};
     int fd, saved_errno;
     a.prog_type = type;
+    if (type == BPF_PROG_TYPE_CGROUP_SKB)
+        a.expected_attach_type = BPF_CGROUP_INET_EGRESS;
     a.insn_cnt = sizeof(insns) / sizeof(insns[0]);
     a.insns = (uintptr_t)insns;
     a.license = (uintptr_t)license;
@@ -106,6 +108,18 @@ static int test_relative_read(enum bpf_prog_type type, int expected)
     a.log_level = 1;
     fd = bpf_call(BPF_PROG_LOAD, &a);
     saved_errno = errno;
+    if (fd >= 0 && type == BPF_PROG_TYPE_CGROUP_SKB) {
+        union bpf_attr bad = a;
+        int invalid;
+        bad.expected_attach_type = 0xffffffffU;
+        invalid = bpf_call(BPF_PROG_LOAD, &bad);
+        if (invalid >= 0 || errno != EINVAL) {
+            if (invalid >= 0) close(invalid);
+            close(fd);
+            fprintf(stderr, "invalid expected attach type was not rejected\n");
+            return 1;
+        }
+    }
     if (fd >= 0) {
         struct bpf_prog_info info = {0};
         int reopened;
