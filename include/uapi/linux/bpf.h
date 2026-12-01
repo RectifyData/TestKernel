@@ -600,10 +600,19 @@ enum bpf_func_id {
 	 */
 	BPF_FUNC_get_socket_uid,
 
+	/* Upstream helper ID; leave the unimplemented ABI slots reserved. */
+	BPF_FUNC_skb_load_bytes_relative = 68,
+
 	/* Reserve/submit/discard require a reference-tracking verifier. */
 	BPF_FUNC_ringbuf_output = 130,
 	BPF_FUNC_ringbuf_query = 134,
 	__BPF_FUNC_MAX_ID,
+};
+
+/* Base header for BPF_FUNC_skb_load_bytes_relative. */
+enum {
+	BPF_HDR_START_MAC = 0,
+	BPF_HDR_START_NET = 1,
 };
 
 /* Ring buffer ABI */
