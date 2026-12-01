@@ -54,7 +54,21 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y bc bison flex libssl-dev libelf-dev
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev python3-yaml
+      - name: Validate workflow and shell syntax
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess, yaml
+          p = pathlib.Path('.github/workflows/a20s-kernel.yml')
+          doc = yaml.load(p.read_text(), Loader=yaml.BaseLoader)
+          assert 'workflow_dispatch' in doc['on']
+          steps = doc['jobs']['build']['steps']
+          names = [s['name'] for s in steps if 'name' in s]
+          assert len(names) == len(set(names)), 'Duplicate build steps'
+          for step in steps:
+              if 'run' in step:
+                  subprocess.run(['bash', '-n'], input=step['run'], text=True, check=True)
+          PY
       - name: Fetch Android arm64 GCC 4.9
         run: |
           tc="$RUNNER_TEMP/aarch64-toolchain"
@@ -106,6 +120,7 @@ jobs:
           "${CROSS_COMPILE}nm" out/vmlinux > "$RUNNER_TEMP/isa-symbols.txt"
           grep -E '[[:space:]]isa_emu_handler$' "$RUNNER_TEMP/isa-symbols.txt" > artifacts/isa-verification.txt
           printf '%s\n' 'Scalar LSE/RCpc translator linked; smoke executable assembled, runtime untested.' >> artifacts/isa-verification.txt
+          cp scripts/a20s/ISA-TRANSLATION.md artifacts/
           grep -Fxq CONFIG_ARM64_MOPS_EMULATION=y artifacts/kernel.config
           grep -Fxq '# CONFIG_ARM64_SVE_EMULATION is not set' artifacts/kernel.config
           sh -n artifacts/zram-writeback.sh
