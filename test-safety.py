@@ -23,6 +23,12 @@ class SafetyTests(unittest.TestCase):
                 verify.audit(original,{**patched,key:'n'})
         with self.assertRaises(ValueError):
             verify.audit(original,{**patched,'CONFIG_CMDLINE':'"a20s.sve=1"'})
+    def test_original_config_duplicate_assignments(self):
+        self.assertEqual(verify.parse_config('CONFIG_ARM64=y\nCONFIG_ARM64=y\n'), {'CONFIG_ARM64':'y'})
+        for data in ('CONFIG_ARM64=y\n# CONFIG_ARM64 is not set\n',
+                     'CONFIG_ARM64_SVE=y\nCONFIG_ARM64_SVE=n\n'):
+            with self.assertRaises(ValueError):
+                verify.parse_config(data)
     def test_source_conflict_is_atomic(self):
         with tempfile.TemporaryDirectory() as d:
             r=Path(d)
