@@ -22,10 +22,22 @@ After booting Android, run:
     adb push isa-smoke /data/local/tmp/isa-smoke
     adb shell chmod 755 /data/local/tmp/isa-smoke
     adb shell '/data/local/tmp/isa-smoke; echo $?'
-Expected exit 0. Cases 1..8 identify incorrect results. SIGILL means
+Expected exit 0. Cases 1..13 identify incorrect results. SIGILL means
 an opcode remained unsupported. This smoke test does not certify
 multithreaded contention, COW, inaccessible mappings, fault delivery,
 or memory ordering; those require separate hardware tests.
 
 No hardware boot verification. Retain PID 1 opcode diagnostics and
 capture last_kmsg after a failed boot. Do not skip unknown opcodes.
+
+## SELinux compiler diagnosis
+
+The device boot log reached first-stage init and invoked secilc, which returned
+255 with a duplicate felicalock alias. That does not establish an emulator
+fault; preserve the original policy. The scalar handler now logs the first
+successful instruction for each opcode family and operand width in secilc,
+plus rate-limited access failures. Look for `A20S ISA secilc:` and
+`A20S ISA fault:` in last_kmsg. IRQs are masked only around a maximum of
+eight exclusive attempts, never during VMA lookup or demand paging.
+The smoke test also checks narrow CAS masking and overlapping operands.
+Full compilation and on-device behavior remain to be verified.
