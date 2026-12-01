@@ -121,8 +121,8 @@ jobs:
           if grep -Fxq CONFIG_A20S_ANDROID_61_UTS_COMPAT=y artifacts/kernel.config; then
             grep -Eq '^4\.9\.227([.-]|$)' artifacts/kernel-release.txt
             strings out/vmlinux > "$RUNNER_TEMP/kernel-strings.txt"
-            grep -Fxq '6.1.0-a20s-compat' "$RUNNER_TEMP/kernel-strings.txt"
-            printf '%s\n' '6.1.0-a20s-compat' > artifacts/userspace-release.txt
+            grep -Fxq '6.1.57-a20s-compat' "$RUNNER_TEMP/kernel-strings.txt"
+            printf '%s\n' '6.1.57-a20s-compat' > artifacts/userspace-release.txt
           else
             cp artifacts/kernel-release.txt artifacts/userspace-release.txt
           fi
