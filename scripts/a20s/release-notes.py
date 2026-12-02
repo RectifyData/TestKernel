@@ -22,7 +22,11 @@ if base==head:
     raise SystemExit('This source revision is already released')
 comparison=api(f'repos/{repo}/compare/{base}...{head}')
 if comparison['status']!='ahead' or len(comparison['commits'])!=comparison['total_commits']:
-    raise SystemExit('Cannot establish a complete forward changelog')
+    print(f"**History warning:** source {head} is not a verified linear successor to release {previous['tag_name']} ({base}).")
+    print(f"Comparison: {comparison['status']}; {comparison['ahead_by']} commits ahead, {comparison['behind_by']} behind. A complete forward changelog cannot be established.")
+    print("This is an experimental build of the stated source revision, not an assurance that prior changes are retained. Device boot untested.")
+    print(f"Source comparison: https://github.com/{repo}/compare/{base}...{head}")
+    raise SystemExit(0)
 changes=[]
 for item in comparison['commits']:
     message=item['commit']['message']
