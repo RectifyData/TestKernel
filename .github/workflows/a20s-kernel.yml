@@ -1,6 +1,10 @@
 name: A20s kernel
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'arch/arm64/configs/a20s_eur_open_defconfig'
 
 concurrency:
   group: a20s-kernel-${{ github.ref }}
@@ -40,6 +44,9 @@ jobs:
           mkdir artifacts
           cp out/arch/arm64/boot/{Image,Image.gz,Image.gz-dtb} artifacts/
           cp out/.config artifacts/kernel.config
+          grep -Fxq CONFIG_MODVERSIONS=y artifacts/kernel.config
+          test -s out/Module.symvers
+          cp out/Module.symvers artifacts/Module.symvers
           cp out/ksu-version.txt artifacts/ksu-version.txt
           cp scripts/a20s/zram-writeback.sh scripts/a20s/ZRAM-WRITEBACK.md scripts/a20s/MOPS-EMU.md scripts/a20s/BUILD-VALIDATION.md artifacts/
           grep -Fxq CONFIG_ARM64_MOPS_EMULATION=y artifacts/kernel.config

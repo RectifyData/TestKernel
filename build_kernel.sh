@@ -38,6 +38,7 @@ esac
 for setting in CONFIG_ZRAM=y CONFIG_ZRAM_WRITEBACK=y CONFIG_ZRAM_WRITEBACK_MAX_MIB=3072 CONFIG_SWAP=y; do
   grep -Fxq "$setting" "$out/.config" || { echo "Missing ZRAM setting: $setting" >&2; exit 1; }
 done
+grep -Fxq CONFIG_MODVERSIONS=y "$out/.config" || { echo "Missing module ABI CRC support" >&2; exit 1; }
 grep -Fxq CONFIG_KSU=y "$out/.config"
 grep -Fxq CONFIG_KSU_MANUAL_HOOK=y "$out/.config"
 case "${SELINUX_BRINGUP:-1}" in
