@@ -14,6 +14,9 @@
 
 typedef __u32 __kernel_dev_t;
 
+/* 5.x name for the poll bitmask type (was plain unsigned int) */
+typedef unsigned int __poll_t;
+
 typedef __kernel_fd_set		fd_set;
 typedef __kernel_dev_t		dev_t;
 typedef __kernel_ino_t		ino_t;

@@ -41,6 +41,25 @@ on:
       - 'arch/arm64/configs/a20s_eur_open_defconfig'
       - 'arch/arm64/configs/a20s_gsi.config'
       - '.github/workflows/a20s-kernel.yml'
+      # 5.10 BPF/XDP backport surface: any change here can break the build.
+      - 'Makefile'
+      - 'net/**'
+      - 'include/net/**'
+      - 'include/trace/**'
+      - 'include/uapi/linux/**'
+      - 'include/linux/*.h'
+      - 'include/asm-generic/**'
+      - 'arch/arm64/**'
+      - 'arch/Kconfig'
+      - 'kernel/**'
+      - 'mm/**'
+      - 'fs/**'
+      - 'lib/**'
+      - 'security/**'
+      - 'drivers/kernelsu/**'
+      - 'scripts/a20s/**'
+      - 'scripts/kconfig/**'
+      - 'scripts/config'
 
 concurrency:
   group: a20s-kernel-${{ github.ref }}
@@ -164,6 +183,14 @@ jobs:
             strings out/vmlinux > "$RUNNER_TEMP/kernel-strings.txt"
             grep -Fxq '6.1.57-a20s-compat' "$RUNNER_TEMP/kernel-strings.txt"
             printf '%s\n' '6.1.57-a20s-compat' > artifacts/userspace-release.txt
+          elif grep -Fxq CONFIG_A20S_ANDROID_510_UTS_COMPAT=y artifacts/kernel.config; then
+            grep -Eq '^4\.9\.227([.-]|$)' artifacts/kernel-release.txt
+            strings out/vmlinux > "$RUNNER_TEMP/kernel-strings.txt"
+            spoofed="$(sed -n 's/^CONFIG_A20S_ANDROID_510_UTS_RELEASE="\(.*\)"$/\1/p' artifacts/kernel.config)"
+            test -n "$spoofed"
+            grep -Eq '^5\.10(\.|$)' "$spoofed"
+            grep -Fxq "$spoofed" "$RUNNER_TEMP/kernel-strings.txt"
+            printf '%s\n' "$spoofed" > artifacts/userspace-release.txt
           else
             cp artifacts/kernel-release.txt artifacts/userspace-release.txt
           fi

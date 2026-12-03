@@ -381,6 +381,23 @@ static inline void sk_rcv_saddr_set(struct sock *sk, __be32 addr)
 #endif
 }
 
+/* Is the socket bound to the wildcard local address? */
+static inline bool inet_rcv_saddr_any(const struct sock *sk)
+{
+#if IS_ENABLED(CONFIG_IPV6)
+	if (sk->sk_family == AF_INET6) {
+		const struct in6_addr *a = &sk->sk_v6_rcv_saddr;
+
+		/* sk_rcv_saddr is 0 for both :: and ::ffff:0.0.0.0, so the
+		 * v6 address has to be inspected for AF_INET6 sockets.
+		 */
+		return (a->s6_addr32[0] | a->s6_addr32[1] |
+			a->s6_addr32[2] | a->s6_addr32[3]) == 0;
+	}
+#endif
+	return !sk->sk_rcv_saddr;
+}
+
 int __inet_hash_connect(struct inet_timewait_death_row *death_row,
 			struct sock *sk, u32 port_offset,
 			int (*check_established)(struct inet_timewait_death_row *,

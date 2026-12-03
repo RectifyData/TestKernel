@@ -3656,12 +3656,14 @@ static int __bpf_tx_xdp_map(struct net_device *dev_rx, void *fwd,
 			return err;
 		break;
 	}
+#ifdef CONFIG_XDP_SOCKETS
 	case BPF_MAP_TYPE_XSKMAP: {
 		struct xdp_sock *xs = fwd;
 
 		err = __xsk_map_redirect(map, xdp, xs);
 		return err;
 	}
+#endif
 	default:
 		return -EBADRQC;
 	}
@@ -3683,9 +3685,11 @@ void xdp_do_flush_map(void)
 		case BPF_MAP_TYPE_CPUMAP:
 			__cpu_map_flush(map);
 			break;
+#ifdef CONFIG_XDP_SOCKETS
 		case BPF_MAP_TYPE_XSKMAP:
 			__xsk_map_flush(map);
 			break;
+#endif
 		default:
 			break;
 		}
@@ -3702,8 +3706,10 @@ static inline void *__xdp_map_lookup_elem(struct bpf_map *map, u32 index)
 		return __dev_map_hash_lookup_elem(map, index);
 	case BPF_MAP_TYPE_CPUMAP:
 		return __cpu_map_lookup_elem(map, index);
+#ifdef CONFIG_XDP_SOCKETS
 	case BPF_MAP_TYPE_XSKMAP:
 		return __xsk_map_lookup_elem(map, index);
+#endif
 	default:
 		return NULL;
 	}
@@ -3788,6 +3794,7 @@ static int xdp_do_generic_redirect_map(struct net_device *dev,
 		err = dev_map_generic_redirect(dst, skb, xdp_prog);
 		if (unlikely(err))
 			goto err;
+#ifdef CONFIG_XDP_SOCKETS
 	} else if (map->map_type == BPF_MAP_TYPE_XSKMAP) {
 		struct xdp_sock *xs = fwd;
 
@@ -3795,6 +3802,7 @@ static int xdp_do_generic_redirect_map(struct net_device *dev,
 		if (err)
 			goto err;
 		consume_skb(skb);
+#endif
 	} else {
 		/* TODO: Handle BPF_MAP_TYPE_CPUMAP */
 		err = -EBADRQC;

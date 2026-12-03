@@ -1150,6 +1150,10 @@ static inline int skb_flow_dissector_bpf_prog_detach(const union bpf_attr *attr)
 }
 #endif
 
+struct bpf_flow_dissector;
+bool bpf_flow_dissect(struct bpf_prog *prog, struct bpf_flow_dissector *ctx,
+		      __be16 proto, int nhoff, int hlen, unsigned int flags);
+
 bool __skb_flow_dissect(const struct sk_buff *skb,
 			struct flow_dissector *flow_dissector,
 			void *target_container,
@@ -2527,6 +2531,12 @@ static inline struct sk_buff *netdev_alloc_skb_ip_align(struct net_device *dev,
 }
 
 static inline void skb_free_frag(void *addr)
+{
+	__free_page_frag(addr);
+}
+
+/* 5.x name for skb_free_frag() */
+static inline void page_frag_free(void *addr)
 {
 	__free_page_frag(addr);
 }

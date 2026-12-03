@@ -597,6 +597,7 @@ struct netdev_queue {
 #ifdef CONFIG_BQL
 	struct dql		dql;
 #endif
+	struct xdp_umem		*umem;
 } ____cacheline_aligned_in_smp;
 
 static inline int netdev_queue_numa_node_read(const struct netdev_queue *q)
@@ -693,6 +694,8 @@ bool rps_may_expire_flow(struct net_device *dev, u16 rxq_index, u32 flow_id,
 #endif
 #endif /* CONFIG_RPS */
 
+struct xdp_umem;
+
 /* This structure contains an instance of an RX queue. */
 struct netdev_rx_queue {
 #ifdef CONFIG_RPS
@@ -702,6 +705,7 @@ struct netdev_rx_queue {
 	struct kobject			kobj;
 	struct net_device		*dev;
 	struct xdp_rxq_info		xdp_rxq;
+	struct xdp_umem		*umem;
 } ____cacheline_aligned_in_smp;
 
 /*
@@ -1395,6 +1399,8 @@ struct net_device_ops {
 						struct xdp_frame **xdp,
 						u32 flags);
 	void			(*ndo_xdp_flush)(struct net_device *dev);
+	int			(*ndo_xsk_async_xmit)(struct net_device *dev,
+					      u32 queue_id);
 };
 
 /**
@@ -2041,6 +2047,12 @@ int netdev_get_num_tc(struct net_device *dev)
 	return dev->num_tc;
 }
 
+static inline struct netdev_rx_queue *
+__netif_get_rx_queue(struct net_device *dev, unsigned int rx_queue_idx)
+{
+	return dev->_rx + rx_queue_idx;
+}
+
 static inline
 struct netdev_queue *netdev_get_tx_queue(const struct net_device *dev,
 					 unsigned int index)
@@ -2536,6 +2548,22 @@ int dev_loopback_xmit(struct net *net, struct sock *sk, struct sk_buff *newskb);
 int dev_queue_xmit(struct sk_buff *skb);
 int dev_queue_xmit_accel(struct sk_buff *skb, void *accel_priv);
 int dev_queue_xmit_list(struct sk_buff *skb);
+int __dev_direct_xmit(struct sk_buff *skb, u16 queue_id);
+
+/*
+ * AF_XDP TX helper. NET_XMIT_DROP is already freed by
+ * __dev_direct_xmit(); a busy queue leaves the skb untouched, so
+ * release it here (the AF_XDP caller reports -EBUSY and drops it).
+ */
+static inline int dev_direct_xmit(struct sk_buff *skb, u16 queue_id)
+{
+	int ret;
+
+	ret = __dev_direct_xmit(skb, queue_id);
+	if (ret == NETDEV_TX_BUSY)
+		kfree_skb(skb);
+	return ret;
+}
 int register_netdevice(struct net_device *dev);
 void unregister_netdevice_queue(struct net_device *dev, struct list_head *head);
 void unregister_netdevice_many(struct list_head *head);

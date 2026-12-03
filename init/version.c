@@ -29,7 +29,9 @@ struct uts_namespace init_uts_ns = {
 	.name = {
 		.sysname	= UTS_SYSNAME,
 		.nodename	= UTS_NODENAME,
-#ifdef CONFIG_A20S_ANDROID_61_UTS_COMPAT
+#if defined(CONFIG_A20S_ANDROID_510_UTS_COMPAT)
+		.release	= CONFIG_A20S_ANDROID_510_UTS_RELEASE,
+#elif defined(CONFIG_A20S_ANDROID_61_UTS_COMPAT)
 		.release	= "6.1.57-a20s-compat",
 #else
 		.release	= UTS_RELEASE,

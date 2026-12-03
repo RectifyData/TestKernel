@@ -329,6 +329,8 @@ struct klp_modinfo {
 };
 #endif
 
+struct bpf_raw_event_map;
+
 struct module {
 	enum module_state state;
 
@@ -438,6 +440,10 @@ struct module {
 #ifdef CONFIG_TRACEPOINTS
 	unsigned int num_tracepoints;
 	struct tracepoint * const *tracepoints_ptrs;
+#endif
+#ifdef CONFIG_BPF_EVENTS
+	unsigned int num_bpf_raw_events;
+	struct bpf_raw_event_map *bpf_raw_events;
 #endif
 #ifdef HAVE_JUMP_LABEL
 	struct jump_entry *jump_entries;

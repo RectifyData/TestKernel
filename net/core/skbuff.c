@@ -2075,8 +2075,7 @@ do_frag_list:
 		iov.iov_base = skb->data + offset;
 		iov.iov_len = slen;
 		memset(&msg, 0, sizeof(msg));
-		msg.msg_iov = &iov;
-		msg.msg_iovlen = 1;
+		iov_iter_init(&msg.msg_iter, WRITE, &iov, 1, slen);
 		msg.msg_flags = MSG_DONTWAIT;
 
 		ret = sk->sk_prot->sendmsg(sk, &msg, slen);
@@ -2111,7 +2110,7 @@ do_frag_list:
 
 		while (slen) {
 			ret = sk->sk_prot->sendpage(sk, skb_frag_page(frag),
-						    skb_frag_off(frag) + offset,
+						    frag->page_offset + offset,
 						    slen, MSG_DONTWAIT);
 			if (ret <= 0)
 				goto error;

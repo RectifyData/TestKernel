@@ -43,7 +43,7 @@ TRACE_EVENT(xdp_exception,
 		__entry->act = act;
 	),
 
-	TP_printk("prog_id=%d action=%s ifindex=%d",
+	TP_printk("prog_id=%d dev=%s action=%s",
 		  __entry->prog_id,
 		  __get_str(name),
 		  __print_symbolic(__entry->act, __XDP_ACT_SYM_TAB))

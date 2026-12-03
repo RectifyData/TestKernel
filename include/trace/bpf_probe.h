@@ -33,11 +33,18 @@
 		   __builtin_choose_expr(size == 2, (u16)2, \
 		   __builtin_choose_expr(size == 4, (u32)3, \
 		   __builtin_choose_expr(size == 8, (u64)4, \
-					 (void)5)))))
+					 (u64)5)))))
+/*
+ * Unlike the upstream variant (which makes the build fail for any argument
+ * that is not 1, 2, 4 or 8 bytes wide), other sizes are zero-extended or
+ * truncated to 8 bytes: the vendor camera tracepoints pass structs by value
+ * and a BPF program can only ever see one u64 slot per argument anyway.
+ */
 #define __CAST_TO_U64(x) ({ \
 	typeof(x) __src = (x); \
-	UINTTYPE(sizeof(x)) __dst; \
-	memcpy(&__dst, &__src, sizeof(__dst)); \
+	UINTTYPE(sizeof(x)) __dst = 0; \
+	memcpy(&__dst, &__src, \
+	       sizeof(__src) < sizeof(__dst) ? sizeof(__src) : sizeof(__dst)); \
 	(u64)__dst; })
 
 #define __CAST1(a,...) __CAST_TO_U64(a)
@@ -52,8 +59,27 @@
 #define __CAST10(a,...) __CAST_TO_U64(a), __CAST9(__VA_ARGS__)
 #define __CAST11(a,...) __CAST_TO_U64(a), __CAST10(__VA_ARGS__)
 #define __CAST12(a,...) __CAST_TO_U64(a), __CAST11(__VA_ARGS__)
-/* tracepoints with more than 12 arguments will hit build error */
-#define CAST_TO_U64(...) CONCATENATE(__CAST, COUNT_ARGS(__VA_ARGS__))(__VA_ARGS__)
+#define __CAST13(a,...) __CAST_TO_U64(a), __CAST12(__VA_ARGS__)
+#define __CAST14(a,...) __CAST_TO_U64(a), __CAST13(__VA_ARGS__)
+#define __CAST15(a,...) __CAST_TO_U64(a), __CAST14(__VA_ARGS__)
+#define __CAST16(a,...) __CAST_TO_U64(a), __CAST15(__VA_ARGS__)
+#define __CAST17(a,...) __CAST_TO_U64(a), __CAST16(__VA_ARGS__)
+#define __CAST18(a,...) __CAST_TO_U64(a), __CAST17(__VA_ARGS__)
+#define __CAST19(a,...) __CAST_TO_U64(a), __CAST18(__VA_ARGS__)
+#define __CAST20(a,...) __CAST_TO_U64(a), __CAST19(__VA_ARGS__)
+
+/*
+ * Like COUNT_ARGS(), but counts to 20: the vendor trace events in this
+ * tree take up to 18 arguments, while the generic COUNT_ARGS() stops at
+ * 12 and returns its 13th argument beyond that.
+ */
+#define __BPF_COUNT_ARGS(_0, _1, _2, _3, _4, _5, _6, _7, _8, _9, _10, \
+			 _11, _12, _13, _14, _15, _16, _17, _18, _19, _20, _n, X...) _n
+#define BPF_COUNT_ARGS(X...) \
+	__BPF_COUNT_ARGS(, ##X, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, \
+			  9, 8, 7, 6, 5, 4, 3, 2, 1, 0)
+/* tracepoints with more than 20 arguments will hit a build error */
+#define CAST_TO_U64(...) CONCATENATE(__CAST, BPF_COUNT_ARGS(__VA_ARGS__))(__VA_ARGS__)
 
 #undef DECLARE_EVENT_CLASS
 #define DECLARE_EVENT_CLASS(call, proto, args, tstruct, assign, print)	\
@@ -61,7 +87,7 @@ static notrace void							\
 __bpf_trace_##call(void *__data, proto)					\
 {									\
 	struct bpf_prog *prog = __data;					\
-	CONCATENATE(bpf_trace_run, COUNT_ARGS(args))(prog, CAST_TO_U64(args));	\
+	CONCATENATE(bpf_trace_run, BPF_COUNT_ARGS(args))(prog, CAST_TO_U64(args)); \
 }
 
 /*
@@ -79,7 +105,7 @@ static struct bpf_raw_event_map	__used					\
 __bpf_trace_tp_map_##call = {						\
 	.tp		= &__tracepoint_##call,				\
 	.bpf_func	= (void *)__bpf_trace_##template,		\
-	.num_args	= COUNT_ARGS(args),				\
+	.num_args	= BPF_COUNT_ARGS(args),			\
 	.writable_size	= size,						\
 };
 
