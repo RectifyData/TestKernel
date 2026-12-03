@@ -1095,14 +1095,17 @@ static ssize_t qdss_enable_debug_inface_store(struct config_item *item,
 {
 	struct f_qdss *qdss = to_f_qdss_opts(item)->usb_qdss;
 	unsigned long flags;
-	u8 stats;
+	u8 stats = 0;
 
 	if (page == NULL) {
 		pr_err("Invalid buffer");
 		return len;
 	}
 
-	if (kstrtou8(page, 0, &stats) != 0 && (stats != 0 || stats != 1)) {
+	/* Reject unparsable input and any value other than 0 or 1; the
+	 * original condition only checked the value when parsing failed.
+	 */
+	if (kstrtou8(page, 0, &stats) != 0 || (stats != 0 && stats != 1)) {
 		pr_err("(%u)Wrong value. enter 0 to disable or 1 to enable.\n",
 			stats);
 		return len;

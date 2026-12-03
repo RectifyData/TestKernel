@@ -1,11 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
-/* Based on upstream BPF ring buffer (Andrii Nakryiko), Linux 5.10.272.
- * Port from xbill9/android_kernel_google_msm-4.9, commit 0fb294ce07ce.
- * Copy-output and query only; no verifier-managed record pointers. */
 #include <linux/bpf.h>
-#include <linux/capability.h>
-#include <linux/init.h>
-#include <linux/numa.h>
+#include <linux/btf.h>
 #include <linux/err.h>
 #include <linux/irq_work.h>
 #include <linux/slab.h>
@@ -15,8 +9,9 @@
 #include <linux/wait.h>
 #include <linux/poll.h>
 #include <linux/kmemleak.h>
+#include <uapi/linux/btf.h>
 
-#define RINGBUF_CREATE_FLAG_MASK 0
+#define RINGBUF_CREATE_FLAG_MASK (BPF_F_NUMA_NODE)
 
 /* non-mmap()'able part of bpf_ringbuf (everything up to consumer page) */
 #define RINGBUF_PGOFF \
@@ -57,6 +52,7 @@ struct bpf_ringbuf {
 
 struct bpf_ringbuf_map {
 	struct bpf_map map;
+	struct bpf_map_memory memory;
 	struct bpf_ringbuf *rb;
 };
 
@@ -160,42 +156,46 @@ static struct bpf_ringbuf *bpf_ringbuf_alloc(size_t data_sz, int numa_node)
 static struct bpf_map *ringbuf_map_alloc(union bpf_attr *attr)
 {
 	struct bpf_ringbuf_map *rb_map;
-	u64 cost, data_pages;
+	u64 cost;
 	int err;
 
-	if (!capable(CAP_SYS_ADMIN))
-		return ERR_PTR(-EPERM);
 	if (attr->map_flags & ~RINGBUF_CREATE_FLAG_MASK)
 		return ERR_PTR(-EINVAL);
+
 	if (attr->key_size || attr->value_size ||
 	    !is_power_of_2(attr->max_entries) ||
 	    !PAGE_ALIGNED(attr->max_entries))
 		return ERR_PTR(-EINVAL);
+
+#ifdef CONFIG_64BIT
+	/* on 32-bit arch, it's impossible to overflow record's hdr->pgoff */
 	if (attr->max_entries > RINGBUF_MAX_DATA_SZ)
 		return ERR_PTR(-E2BIG);
-
-	data_pages = attr->max_entries >> PAGE_SHIFT;
-	cost = sizeof(*rb_map) + sizeof(struct bpf_ringbuf) +
-	       attr->max_entries +
-	       (RINGBUF_PGOFF + RINGBUF_POS_PAGES + 2 * data_pages) *
-	       sizeof(struct page *);
-	if (cost >= (u64)U32_MAX - PAGE_SIZE)
-		return ERR_PTR(-E2BIG);
+#endif
 
 	rb_map = kzalloc(sizeof(*rb_map), GFP_USER);
 	if (!rb_map)
 		return ERR_PTR(-ENOMEM);
-	rb_map->map.max_entries = attr->max_entries;
-	rb_map->map.pages = (cost + PAGE_SIZE - 1) >> PAGE_SHIFT;
-	err = bpf_map_precharge_memlock(rb_map->map.pages);
+
+	bpf_map_init_from_attr(&rb_map->map, attr);
+
+	cost = sizeof(struct bpf_ringbuf_map) +
+	       sizeof(struct bpf_ringbuf) +
+	       attr->max_entries;
+	err = bpf_map_charge_init(&rb_map->map.memory, cost);
 	if (err)
 		goto err_free_map;
-	rb_map->rb = bpf_ringbuf_alloc(attr->max_entries, NUMA_NO_NODE);
+
+	rb_map->rb = bpf_ringbuf_alloc(attr->max_entries, rb_map->map.numa_node);
 	if (IS_ERR(rb_map->rb)) {
 		err = PTR_ERR(rb_map->rb);
-		goto err_free_map;
+		goto err_uncharge;
 	}
+
 	return &rb_map->map;
+
+err_uncharge:
+	bpf_map_charge_finish(&rb_map->map.memory);
 err_free_map:
 	kfree(rb_map);
 	return ERR_PTR(err);
@@ -228,7 +228,7 @@ static void ringbuf_map_free(struct bpf_map *map)
 
 static void *ringbuf_map_lookup_elem(struct bpf_map *map, void *key)
 {
-	return NULL;
+	return ERR_PTR(-ENOTSUPP);
 }
 
 static int ringbuf_map_update_elem(struct bpf_map *map, void *key, void *value,
@@ -261,12 +261,6 @@ static int ringbuf_map_mmap(struct bpf_map *map, struct vm_area_struct *vma)
 	} else {
 		vma->vm_flags &= ~VM_MAYWRITE;
 	}
-	/* Bound the user mapping before adding offsets (old vmalloc API). */
-	if (vma->vm_pgoff >= RINGBUF_POS_PAGES + 2 * (rb_map->map.max_entries >> PAGE_SHIFT) ||
-	    (vma->vm_end - vma->vm_start) >> PAGE_SHIFT >
-	    RINGBUF_POS_PAGES + 2 * (rb_map->map.max_entries >> PAGE_SHIFT) - vma->vm_pgoff)
-		return -EINVAL;
-
 	/* remap_vmalloc_range() checks size and offset constraints */
 	return remap_vmalloc_range(vma, rb_map->rb,
 				   vma->vm_pgoff + RINGBUF_PGOFF);
@@ -294,7 +288,7 @@ static unsigned int ringbuf_map_poll(struct bpf_map *map, struct file *filp,
 	return 0;
 }
 
-static const struct bpf_map_ops ringbuf_map_ops = {
+const struct bpf_map_ops ringbuf_map_ops = {
 	.map_alloc = ringbuf_map_alloc,
 	.map_free = ringbuf_map_free,
 	.map_mmap = ringbuf_map_mmap,
@@ -391,6 +385,25 @@ static void *__bpf_ringbuf_reserve(struct bpf_ringbuf *rb, u64 size)
 	return (void *)hdr + BPF_RINGBUF_HDR_SZ;
 }
 
+BPF_CALL_3(bpf_ringbuf_reserve, struct bpf_map *, map, u64, size, u64, flags)
+{
+	struct bpf_ringbuf_map *rb_map;
+
+	if (unlikely(flags))
+		return 0;
+
+	rb_map = container_of(map, struct bpf_ringbuf_map, map);
+	return (unsigned long)__bpf_ringbuf_reserve(rb_map->rb, size);
+}
+
+const struct bpf_func_proto bpf_ringbuf_reserve_proto = {
+	.func		= bpf_ringbuf_reserve,
+	.ret_type	= RET_PTR_TO_ALLOC_MEM_OR_NULL,
+	.arg1_type	= ARG_CONST_MAP_PTR,
+	.arg2_type	= ARG_CONST_ALLOC_SIZE_OR_ZERO,
+	.arg3_type	= ARG_ANYTHING,
+};
+
 static void bpf_ringbuf_commit(void *sample, u64 flags, bool discard)
 {
 	unsigned long rec_pos, cons_pos;
@@ -419,6 +432,32 @@ static void bpf_ringbuf_commit(void *sample, u64 flags, bool discard)
 		irq_work_queue(&rb->work);
 }
 
+BPF_CALL_2(bpf_ringbuf_submit, void *, sample, u64, flags)
+{
+	bpf_ringbuf_commit(sample, flags, false /* discard */);
+	return 0;
+}
+
+const struct bpf_func_proto bpf_ringbuf_submit_proto = {
+	.func		= bpf_ringbuf_submit,
+	.ret_type	= RET_VOID,
+	.arg1_type	= ARG_PTR_TO_ALLOC_MEM,
+	.arg2_type	= ARG_ANYTHING,
+};
+
+BPF_CALL_2(bpf_ringbuf_discard, void *, sample, u64, flags)
+{
+	bpf_ringbuf_commit(sample, flags, true /* discard */);
+	return 0;
+}
+
+const struct bpf_func_proto bpf_ringbuf_discard_proto = {
+	.func		= bpf_ringbuf_discard,
+	.ret_type	= RET_VOID,
+	.arg1_type	= ARG_PTR_TO_ALLOC_MEM,
+	.arg2_type	= ARG_ANYTHING,
+};
+
 BPF_CALL_4(bpf_ringbuf_output, struct bpf_map *, map, void *, data, u64, size,
 	   u64, flags)
 {
@@ -433,8 +472,7 @@ BPF_CALL_4(bpf_ringbuf_output, struct bpf_map *, map, void *, data, u64, size,
 	if (!rec)
 		return -EAGAIN;
 
-	if (size)
-		memcpy(rec, data, size);
+	memcpy(rec, data, size);
 	bpf_ringbuf_commit(rec, flags, false /* discard */);
 	return 0;
 }
@@ -443,8 +481,8 @@ const struct bpf_func_proto bpf_ringbuf_output_proto = {
 	.func		= bpf_ringbuf_output,
 	.ret_type	= RET_INTEGER,
 	.arg1_type	= ARG_CONST_MAP_PTR,
-	.arg2_type	= ARG_PTR_TO_STACK,
-	.arg3_type	= ARG_CONST_STACK_SIZE_OR_ZERO,
+	.arg2_type	= ARG_PTR_TO_MEM,
+	.arg3_type	= ARG_CONST_SIZE_OR_ZERO,
 	.arg4_type	= ARG_ANYTHING,
 };
 
@@ -474,15 +512,3 @@ const struct bpf_func_proto bpf_ringbuf_query_proto = {
 	.arg1_type	= ARG_CONST_MAP_PTR,
 	.arg2_type	= ARG_ANYTHING,
 };
-
-static struct bpf_map_type_list ringbuf_type __read_mostly = {
-	.ops = &ringbuf_map_ops,
-	.type = BPF_MAP_TYPE_RINGBUF,
-};
-
-static int __init register_ringbuf_map(void)
-{
-	bpf_register_map_type(&ringbuf_type);
-	return 0;
-}
-late_initcall(register_ringbuf_map);

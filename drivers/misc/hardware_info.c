@@ -195,15 +195,18 @@ static ssize_t show_boardinfo(struct device *dev, struct device_attribute *attr,
 		memset(temp_buffer, 0, HARDWARE_MAX_ITEM_LONGTH);
 		if(i == HARDWARE_LCD)
 		{
-			sprintf(temp_buffer, "%s : %s\n", hardwareinfo_items[i], Lcm_name);
+			snprintf(temp_buffer, sizeof(temp_buffer), "%s : %s\n",
+				 hardwareinfo_items[i], Lcm_name);
 		}
 		else if(i == HARDWARE_BT || i == HARDWARE_WIFI || i == HARDWARE_GPS || i == HARDWARE_FM)
 		{
-			sprintf(temp_buffer, "%s : %s\n", hardwareinfo_items[i], "Qualcomm");
+			snprintf(temp_buffer, sizeof(temp_buffer), "%s : %s\n",
+				 hardwareinfo_items[i], "Qualcomm");
 		}
 		else
 		{
-			sprintf(temp_buffer, "%s : %s\n", hardwareinfo_items[i], hardwareinfo_name[i]);
+			snprintf(temp_buffer, sizeof(temp_buffer), "%s : %s\n",
+				 hardwareinfo_items[i], hardwareinfo_name[i]);
 		}
 		strcat(buf, temp_buffer);
 		buf_size +=strlen(temp_buffer);

@@ -596,6 +596,19 @@ int nla_put_nohdr(struct sk_buff *skb, int attrlen, const void *data)
 EXPORT_SYMBOL(nla_put_nohdr);
 
 /**
+ * nla_memdup - duplicate attribute payload
+ * @src: netlink attribute to duplicate
+ * @gfp: GFP mask
+ *
+ * Returns a kmemdup()'ed copy of the attribute payload or NULL.
+ */
+void *nla_memdup(const struct nlattr *src, gfp_t gfp)
+{
+	return kmemdup(nla_data(src), nla_len(src), gfp);
+}
+EXPORT_SYMBOL(nla_memdup);
+
+/**
  * nla_append - Add a netlink attribute without header or padding
  * @skb: socket buffer to add attribute to
  * @attrlen: length of attribute payload

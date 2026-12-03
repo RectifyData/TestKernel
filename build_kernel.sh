@@ -38,11 +38,28 @@ esac
 # Keep the real release by default: newer Android loaders may select unsupported ABIs.
 # Version spoofing is an explicitly requested diagnostic experiment only.
 case "${ANDROID_61_COMPAT:-0}" in
-  1) scripts/config --file "$out/.config" -e A20S_ANDROID_61_UTS_COMPAT ;;
+  1) scripts/config --file "$out/.config" -d A20S_ANDROID_510_UTS_COMPAT
+     scripts/config --file "$out/.config" -e A20S_ANDROID_61_UTS_COMPAT ;;
   0) scripts/config --file "$out/.config" -d A20S_ANDROID_61_UTS_COMPAT ;;
   *) echo "ANDROID_61_COMPAT must be 0 or 1" >&2; exit 2 ;;
 esac
+case "${ANDROID_510_COMPAT:-0}" in
+  1) [[ "${ANDROID_61_COMPAT:-0}" == 0 ]] || { echo "ANDROID_510_COMPAT and ANDROID_61_COMPAT are mutually exclusive" >&2; exit 2; }
+     scripts/config --file "$out/.config" -d A20S_ANDROID_61_UTS_COMPAT
+     scripts/config --file "$out/.config" -e A20S_ANDROID_510_UTS_COMPAT
+     if [[ -n "${ANDROID_510_RELEASE:-}" ]]; then
+       scripts/config --file "$out/.config" --set-str A20S_ANDROID_510_UTS_RELEASE "$ANDROID_510_RELEASE"
+     fi ;;
+  0) scripts/config --file "$out/.config" -d A20S_ANDROID_510_UTS_COMPAT ;;
+  *) echo "ANDROID_510_COMPAT must be 0 or 1" >&2; exit 2 ;;
+esac
 make "${args[@]}" olddefconfig
+if [[ "${ANDROID_510_COMPAT:-0}" == 1 ]]; then
+  grep -Fxq CONFIG_A20S_ANDROID_510_UTS_COMPAT=y "$out/.config"
+  spoofed="$(sed -n 's/^CONFIG_A20S_ANDROID_510_UTS_RELEASE="\(.*\)"$/\1/p' "$out/.config")"
+  [[ "$spoofed" =~ ^5\.10(\.|$) ]] || { echo "ANDROID_510_COMPAT release must start with 5.10: $spoofed" >&2; exit 1; }
+  (( ${#spoofed} <= 63 )) || { echo "ANDROID_510_COMPAT release exceeds the 63-byte utsname limit" >&2; exit 1; }
+fi
 for setting in CONFIG_ZRAM=y CONFIG_ZRAM_WRITEBACK=y CONFIG_ZRAM_WRITEBACK_MAX_MIB=3072 CONFIG_SWAP=y; do
   grep -Fxq "$setting" "$out/.config" || { echo "Missing ZRAM setting: $setting" >&2; exit 1; }
 done
@@ -59,7 +76,7 @@ case "${SELINUX_BRINGUP:-0}" in
      grep -Fxq CONFIG_SECURITY_SELINUX_GSI_PERMISSIVE=y "$out/.config" ;;
   *) echo "SELINUX_BRINGUP must be 0 or 1" >&2; exit 2 ;;
 esac
-for symbol in SECURITY_SELINUX SECURITY_SELINUX_DEVELOP BLK_CGROUP CFQ_GROUP_IOSCHED BLK_DEV_THROTTLING OVERLAY_FS TMPFS TMPFS_POSIX_ACL TMPFS_XATTR BPF BPF_SYSCALL BPF_JIT CGROUP_BPF NETFILTER_XT_MATCH_BPF NET_CLS_BPF NET_ACT_BPF ANDROID_BINDER_IPC ASHMEM PSI MEMCG CGROUPS CGROUP_PIDS SECCOMP SECCOMP_FILTER EXT4_FS EXT4_FS_SECURITY EXT4_FS_POSIX_ACL FS_ENCRYPTION DM_CRYPT ION ION_MSM SYNC_FILE USB_CONFIGFS USB_CONFIGFS_F_FS USB_CONFIGFS_F_MTP USB_CONFIGFS_F_PTP COMPAT; do
+for symbol in SECURITY_SELINUX SECURITY_SELINUX_DEVELOP BLK_CGROUP CFQ_GROUP_IOSCHED BLK_DEV_THROTTLING OVERLAY_FS TMPFS TMPFS_POSIX_ACL TMPFS_XATTR BPF BPF_SYSCALL BPF_JIT CGROUP_BPF NETFILTER_XT_MATCH_BPF NET_CLS_BPF NET_ACT_BPF XDP_SOCKETS LWTUNNEL LWTUNNEL_BPF BPF_STREAM_PARSER NET_SOCK_MSG KPROBES KPROBE_EVENT PROBE_EVENTS BPF_EVENTS ANDROID_BINDER_IPC ASHMEM PSI MEMCG CGROUPS CGROUP_PIDS SECCOMP SECCOMP_FILTER EXT4_FS EXT4_FS_SECURITY EXT4_FS_POSIX_ACL FS_ENCRYPTION DM_CRYPT ION ION_MSM SYNC_FILE USB_CONFIGFS USB_CONFIGFS_F_FS USB_CONFIGFS_F_MTP USB_CONFIGFS_F_PTP COMPAT; do
   if [[ "${GSI_PROFILE:-1}" == 0 && "$symbol" == CGROUP_PIDS ]]; then continue; fi
   grep -Fxq "CONFIG_$symbol=y" "$out/.config" || { echo "Missing CONFIG_$symbol" >&2; exit 1; }
 done

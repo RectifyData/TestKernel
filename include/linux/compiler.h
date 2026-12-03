@@ -621,3 +621,12 @@ unsigned long read_word_at_a_time(const void *addr)
 #define prevent_tail_call_optimization()	mb()
 
 #endif /* __LINUX_COMPILER_H */
+
+/*
+ * Optional section attribute for static jump tables (used by the BPF
+ * interpreter).  Architectures that want the table in a specific section
+ * override this.
+ */
+#ifndef __annotate_jump_table
+# define __annotate_jump_table
+#endif

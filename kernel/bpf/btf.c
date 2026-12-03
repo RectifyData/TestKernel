@@ -12,64 +12,10 @@
 #include <linux/file.h>
 #include <linux/uaccess.h>
 #include <linux/kernel.h>
-#include <linux/kallsyms.h>
-#include <linux/mm.h>
 #include <linux/idr.h>
 #include <linux/sort.h>
-#include <linux/bpf.h>
-#include <linux/refcount.h>
-#include <linux/rcupdate.h>
-#include <linux/overflow.h>
-#include <linux/vmalloc.h>
+#include <linux/bpf_verifier.h>
 #include <linux/btf.h>
-
-/* 4.9 uses an older program verifier. Keep BTF diagnostics independent. */
-#define BTF_LOG_BUF_SIZE 1024
-struct bpf_verifier_log {
-	u32 level;
-	char kbuf[BTF_LOG_BUF_SIZE];
-	char __user *ubuf;
-	u32 len_used;
-	u32 len_total;
-	bool fault;
-};
-
-static bool bpf_verifier_log_full(const struct bpf_verifier_log *log)
-{
-	return log->len_total && log->len_used >= log->len_total - 1;
-}
-
-static bool bpf_verifier_log_needed(const struct bpf_verifier_log *log)
-{
-	return log->level && log->ubuf && !bpf_verifier_log_full(log);
-}
-
-static void bpf_verifier_vlog(struct bpf_verifier_log *log,
-			     const char *fmt, va_list args)
-{
-	unsigned int n;
-
-	if (!bpf_verifier_log_needed(log))
-		return;
-	n = vscnprintf(log->kbuf, sizeof(log->kbuf), fmt, args);
-	n = min(n, log->len_total - log->len_used - 1);
-	log->kbuf[n] = '\0';
-	if (copy_to_user(log->ubuf + log->len_used, log->kbuf, n + 1)) {
-		log->fault = true;
-		log->ubuf = NULL;
-	} else {
-		log->len_used += n;
-	}
-}
-
-static void *btf_kvcalloc(size_t n, size_t size, gfp_t flags)
-{
-	size_t bytes;
-	if (check_mul_overflow(n, size, &bytes))
-		return NULL;
-	return bpf_map_area_alloc(bytes);
-}
-
 
 /* BTF (BPF Type Format) is the meta data format which describes
  * the data types of BPF program/map.  Hence, it basically focus
@@ -887,7 +833,7 @@ static int btf_add_type(struct btf_verifier_env *env, struct btf_type *t)
 		new_size = min_t(u32, BTF_MAX_TYPE,
 				 btf->types_size + expand_by);
 
-		new_types = btf_kvcalloc(new_size, sizeof(*new_types),
+		new_types = kvcalloc(new_size, sizeof(*new_types),
 				     GFP_KERNEL | __GFP_NOWARN);
 		if (!new_types)
 			return -ENOMEM;
@@ -977,17 +923,17 @@ static int env_resolve_init(struct btf_verifier_env *env)
 	u8 *visit_states = NULL;
 
 	/* +1 for btf_void */
-	resolved_sizes = btf_kvcalloc(nr_types + 1, sizeof(*resolved_sizes),
+	resolved_sizes = kvcalloc(nr_types + 1, sizeof(*resolved_sizes),
 				  GFP_KERNEL | __GFP_NOWARN);
 	if (!resolved_sizes)
 		goto nomem;
 
-	resolved_ids = btf_kvcalloc(nr_types + 1, sizeof(*resolved_ids),
+	resolved_ids = kvcalloc(nr_types + 1, sizeof(*resolved_ids),
 				GFP_KERNEL | __GFP_NOWARN);
 	if (!resolved_ids)
 		goto nomem;
 
-	visit_states = btf_kvcalloc(nr_types + 1, sizeof(*visit_states),
+	visit_states = kvcalloc(nr_types + 1, sizeof(*visit_states),
 				GFP_KERNEL | __GFP_NOWARN);
 	if (!visit_states)
 		goto nomem;
@@ -2278,7 +2224,7 @@ int btf_find_spin_lock(const struct btf *btf, const struct btf_type *t)
 								    member->type);
 		if (!__btf_type_is_struct(member_type))
 			continue;
-		if (member_type->size != sizeof(u32))
+		if (member_type->size != sizeof(struct bpf_spin_lock))
 			continue;
 		if (strcmp(__btf_name_by_offset(btf, member_type->name_off),
 			   "bpf_spin_lock"))
@@ -2291,7 +2237,7 @@ int btf_find_spin_lock(const struct btf *btf, const struct btf_type *t)
 			/* valid C code cannot generate such BTF */
 			return -EINVAL;
 		off /= 8;
-		if (off % __alignof__(u32))
+		if (off % __alignof__(struct bpf_spin_lock))
 			/* valid struct bpf_spin_lock will be 4 byte aligned */
 			return -EINVAL;
 	}
@@ -3383,7 +3329,7 @@ static struct btf *btf_parse(void __user *btf_data, u32 btf_data_size,
 	}
 	env->btf = btf;
 
-	data = bpf_map_area_alloc(btf_data_size);
+	data = kvmalloc(btf_data_size, GFP_KERNEL | __GFP_NOWARN);
 	if (!data) {
 		err = -ENOMEM;
 		goto errout;
@@ -3411,10 +3357,6 @@ static struct btf *btf_parse(void __user *btf_data, u32 btf_data_size,
 	if (err)
 		goto errout;
 
-	if (log->fault) {
-		err = -EFAULT;
-		goto errout;
-	}
 	if (log->level && bpf_verifier_log_full(log)) {
 		err = -ENOSPC;
 		goto errout;
@@ -3471,9 +3413,9 @@ int btf_new_fd(const union bpf_attr *attr)
 	struct btf *btf;
 	int ret;
 
-	btf = btf_parse(((void __user *)(unsigned long)(attr->btf)),
+	btf = btf_parse(u64_to_user_ptr(attr->btf),
 			attr->btf_size, attr->btf_log_level,
-			((void __user *)(unsigned long)(attr->btf_log_buf)),
+			u64_to_user_ptr(attr->btf_log_buf),
 			attr->btf_log_size);
 	if (IS_ERR(btf))
 		return PTR_ERR(btf);
@@ -3529,7 +3471,7 @@ int btf_get_info_by_fd(const struct btf *btf,
 	void __user *ubtf;
 	u32 uinfo_len;
 
-	uinfo = ((void __user *)(unsigned long)(attr->info.info));
+	uinfo = u64_to_user_ptr(attr->info.info);
 	uinfo_len = attr->info.info_len;
 
 	info_copy = min_t(u32, uinfo_len, sizeof(info));
@@ -3538,7 +3480,7 @@ int btf_get_info_by_fd(const struct btf *btf,
 		return -EFAULT;
 
 	info.id = btf->id;
-	ubtf = ((void __user *)(unsigned long)(info.btf));
+	ubtf = u64_to_user_ptr(info.btf);
 	btf_copy = min_t(u32, btf->data_size, info.btf_size);
 	if (copy_to_user(ubtf, btf->data, btf_copy))
 		return -EFAULT;
