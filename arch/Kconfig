@@ -856,3 +856,6 @@ config VMAP_STACK
 	  that is incorrect if the stack is in vmalloc space.
 
 source "kernel/gcov/Kconfig"
+
+config ARCH_HAS_SET_MEMORY
+	bool

@@ -42,6 +42,10 @@ extern int sprint_backtrace(char *buffer, unsigned long address);
 /* Look up a kernel symbol and print it to the kernel messages. */
 extern void __print_symbol(const char *fmt, unsigned long address);
 
+/* How and when do we show kallsyms values? */
+struct cred;
+extern bool kallsyms_show_value(const struct cred *cred);
+
 int lookup_symbol_name(unsigned long addr, char *symname);
 int lookup_symbol_attrs(unsigned long addr, unsigned long *size, unsigned long *offset, char *modname, char *name);
 
@@ -101,6 +105,11 @@ static inline int lookup_symbol_name(unsigned long addr, char *symname)
 static inline int lookup_symbol_attrs(unsigned long addr, unsigned long *size, unsigned long *offset, char *modname, char *name)
 {
 	return -ERANGE;
+}
+
+static inline bool kallsyms_show_value(const struct cred *cred)
+{
+	return false;
 }
 
 /* Stupid that this does nothing, but I didn't create this mess. */

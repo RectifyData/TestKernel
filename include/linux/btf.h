@@ -7,8 +7,6 @@
 #include <linux/types.h>
 
 struct btf;
-struct file_operations;
-struct seq_file;
 struct btf_member;
 struct btf_type;
 union bpf_attr;

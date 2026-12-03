@@ -1560,6 +1560,16 @@ struct vm_struct *remove_vm_area(const void *addr)
 		kasan_free_shadow(vm);
 		free_unmap_vmap_area(va);
 
+		/*
+		 * If the area had its page permissions changed after the
+		 * mapping was established (e.g. BPF JIT images that were
+		 * turned read-only/executable), stale TLB entries may still
+		 * carry the old permissions.  Flush them before the pages
+		 * are handed back to the page allocator.
+		 */
+		if (vm->flags & VM_FLUSH_RESET_PERMS)
+			flush_tlb_kernel_range(va->va_start, va->va_end);
+
 		return vm;
 	}
 	return NULL;
@@ -1864,6 +1874,12 @@ static void *__vmalloc_node(unsigned long size, unsigned long align,
 {
 	return __vmalloc_node_range(size, align, VMALLOC_START, VMALLOC_END,
 				gfp_mask, prot, 0, node, caller);
+}
+
+void *__vmalloc_node_flags_caller(unsigned long size, int node,
+				  gfp_t flags, void *caller)
+{
+	return __vmalloc_node(size, 1, flags, PAGE_KERNEL, node, caller);
 }
 
 void *__vmalloc(unsigned long size, gfp_t gfp_mask, pgprot_t prot)

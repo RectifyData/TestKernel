@@ -86,6 +86,7 @@
 #define TRACE_HEADER_MULTI_READ
 
 #include TRACE_INCLUDE(TRACE_INCLUDE_FILE)
+#include <trace/bpf_probe.h>
 
 /* Make all open coded DECLARE_TRACE nops */
 #undef DECLARE_TRACE
