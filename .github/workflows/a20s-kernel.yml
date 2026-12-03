@@ -213,7 +213,9 @@ jobs:
           grep -Fxq 'CONFIG_EROFS_FS_ZIP=y' artifacts/kernel.config
           grep -Fxq 'CONFIG_CGROUPS=y' artifacts/kernel.config
           grep -Fxq 'CONFIG_CPUSETS=y' artifacts/kernel.config
-          for symbol in bpf_lru_init htab_lru_ops htab_lru_percpu_ops erofs_fs_type erofs_lz4_decompress_safe_partial; do
+          # htab_lru_map_ops / htab_lru_percpu_map_ops are the v5.10 names
+          # (htab_lru_ops / htab_lru_percpu_ops before the BPF port).
+          for symbol in bpf_lru_init htab_lru_map_ops htab_lru_percpu_map_ops erofs_fs_type erofs_lz4_decompress_safe_partial; do
             grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing staged backport symbol: $symbol"; exit 1; }
           done
           for setting in CONFIG_BPF=y CONFIG_BPF_SYSCALL=y CONFIG_BPF_JIT=y CONFIG_CGROUP_BPF=y CONFIG_NETFILTER_XT_MATCH_BPF=y CONFIG_NET_CLS_BPF=y CONFIG_NET_CLS_ACT=y CONFIG_NET_ACT_BPF=y CONFIG_NET_SCH_INGRESS=y; do
