@@ -1548,6 +1548,14 @@ static inline bool sock_owned_by_user(const struct sock *sk)
 	return sk->sk_lock.owned;
 }
 
+/* Same as sock_owned_by_user() without the lockdep assertion, for
+ * callers that may run in BH context (v5.10 helper).
+ */
+static inline bool sock_owned_by_user_nocheck(const struct sock *sk)
+{
+	return sk->sk_lock.owned;
+}
+
 /* no reclassification while locks are held */
 static inline bool sock_allow_reclassification(const struct sock *csk)
 {

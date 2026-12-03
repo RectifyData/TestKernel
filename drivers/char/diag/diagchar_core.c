@@ -1538,7 +1538,10 @@ static int diag_md_peripheral_switch(int pid,
 	session_info = diag_md_session_get_pid(pid);
 	if (!session_info)
 		return -EINVAL;
-	if (req_mode != DIAG_USB_MODE || req_mode != DIAG_MEMORY_DEVICE_MODE ||
+	/* Reject anything that is not one of the supported modes.  The
+	 * original "||" was always true and rejected every request.
+	 */
+	if (req_mode != DIAG_USB_MODE && req_mode != DIAG_MEMORY_DEVICE_MODE &&
 		req_mode != DIAG_PCIE_MODE)
 		return -EINVAL;
 
@@ -1570,6 +1573,7 @@ static int diag_md_peripheral_switch(int pid,
 	driver->md_session_mode = DIAG_MD_PERIPHERAL;
 	DIAG_LOG(DIAG_DEBUG_USERSPACE, "Changed Peripherals:0x%x to mode:%d\n",
 		peripheral_mask, req_mode);
+	return 0;
 }
 
 static int diag_md_session_check(int curr_mode, int req_mode,

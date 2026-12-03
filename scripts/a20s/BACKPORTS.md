@@ -13,7 +13,7 @@ Integration branch: a20s-modern-backports; do not treat as a validated release.
 ## Blockers
 Binder freeze ae3d7d033aa4e3851116a169d2ba4bbe0b9b80cd fails exact context around transaction teardown; GET_FROZEN_INFO, freeze race and oneway spam changes depend on it or other missing changes. Do not apply individual UAPI constants without driver implementation.
 BPF, fs-verity and modern cgroups require ordered source/dependency backports. Android 17 donor also uses userspace changes; GSI boot is not established.
-No physical device or full build verification yet.
+No physical device boot yet. Full local builds of both configuration profiles are verified; see BUILD-VALIDATION.md.
 
 ## Binder provenance
 ```text
@@ -131,3 +131,69 @@ Change-Id: I3bdef308dcc4453c0c538c1be414801d18d49aa5
 Signed-off-by: Greg Kroah-Hartman <gregkh@google.com>
 Donor-commit: 6f9b0092dc22c61f09c6e2258b46c64432ecf176
 ```
+
+## 5.10 feature port (branch arena/7b6724eb-testkernel)
+
+Ported onto this 4.9.227 tree, in dependency order. All of it builds in the
+local verification profiles described in BUILD-VALIDATION.md.
+
+- BPF: 5.10 UAPI (`include/uapi/linux/bpf.h`, `btf.h`), map types through
+  `BPF_MAP_TYPE_INODE_STORAGE`, prog types through `BPF_PROG_TYPE_SK_LOOKUP`,
+  helpers 0-155, JMP32, atomics, ringbuf, map-in-map, LPM trie, queue/stack,
+  reuseport array, cpumap/devmap, XSKMAP, local storage, offload stub.
+- BPF_EVENTS: `bpf_trace_run1..20`, raw tracepoint attach, kprobe/uprobe
+  BPF, `PERF_EVENT_IOC_QUERY_BPF`, 20-argument `BPF_COUNT_ARGS`.
+- BPF_PROG_TEST_RUN for skb, XDP and flow dissector (`net/bpf/test_run.c`).
+- BPF networking: cgroup sock/sock_addr/sockopt hooks for IPv4 and IPv6,
+  `BPF_SOCK_OPS`, reuseport BPF, sk_msg/sockmap, lwt_bpf, bpf_sk_storage.
+- XDP: `net/core/xdp.c` helpers, AF_XDP in copy mode (`net/xdp/`).
+- 5.10 userspace-visible version spoof: `CONFIG_A20S_ANDROID_510_UTS_COMPAT`
+  (release string `5.10.198-a20s-compat`; the real kernel stays 4.9.227).
+- membarrier: `MEMBARRIER_CMD_GLOBAL`, `GLOBAL_EXPEDITED`,
+  `REGISTER_GLOBAL_EXPEDITED`, `PRIVATE_EXPEDITED`,
+  `REGISTER_PRIVATE_EXPEDITED` with the v5.10 scheduler hooks
+  (`mm->membarrier_state`, `rq->membarrier_state`, `membarrier_switch_mm()`,
+  `membarrier_exec_mmap()`). The SYNC_CORE commands are accepted in the UAPI
+  and return -EINVAL, as upstream does on architectures without
+  `CONFIG_ARCH_HAS_MEMBARRIER_SYNC_CORE`. The RSEQ commands (5.10) need
+  `CONFIG_RSEQ`, which 4.9 does not have, and are not advertised.
+- TCP ULP framework: `struct tcp_ulp_ops`, `TCP_ULP` socket option,
+  `net/ipv4/tcp_ulp.c`, `inet_diag` `INET_DIAG_ULP_INFO`,
+  `/proc/sys/net/ipv4/tcp_available_ulp`. The TLS module (`net/tls`) itself
+  is not ported.
+- strparser: v5.10 implementation (workqueue message timer, `strp_process()`,
+  no-socket mode, lock/unlock callbacks); KCM and the BPF stream parser were
+  updated to the renamed fields. `alloc_skb_for_msg()` and
+  `sock_owned_by_user_nocheck()` were added as 4.9 shims.
+
+Not ported: BPF trampolines/dispatcher, struct_ops, iterators, netns_bpf,
+prog-pack, XSK zero-copy and driver support, fsverity, TCP ULP modules.
+
+## Bug scan
+
+Whole-tree scan with GCC 4.9 (`-Wsizeof-pointer-memaccess -Wlogical-op` over
+every object of the defconfig build), plus scripted audits for
+`sizeof(pointer)` allocations, `memcpy`/`memset` of `sizeof(pointer)`,
+ignored `copy_from_user`/`copy_to_user` results and `sprintf` into fixed
+buffers, plus `W=1` on every file changed by the port.
+
+Fixed:
+- `drivers/input/misc/abov_sar.c`, `abov_sar_single.c`: platform data was
+  allocated with `sizeof(pointer)` (8 bytes for a 120-byte struct) and then
+  written through; `abov_sar.c` also leaked the register array on the
+  device-tree error path and did not check its allocation.
+- `kernel/sched/tune.c`: the `sched_cfs_boost` write handler compared an
+  unsigned value with -100, so every write returned -EINVAL.
+- `drivers/char/diag/diagchar_core.c`: `diag_md_peripheral_switch()` used
+  `||` where `&&` was meant, so it rejected every request, and it had no
+  return value on the success path.
+- `drivers/platform/msm/ipa/ipa_v2/ipa_qmi_service.c`: filter action range
+  check could never be true.
+- `drivers/usb/gadget/function/f_qdss.c`: debug interface enable accepted
+  any value instead of 0 or 1.
+- `drivers/misc/hardware_info.c`: bounded the board-info sysfs formatting.
+
+Reported, not changed: seven always-true `if (ret || ret == 0)` conditions in
+the ilitek manufacturing-test INI parser
+(`drivers/input/touchscreen/ili9881h/ilitek_mp.c`); a fix changes which
+default is used for a missing key, which needs vendor confirmation.

@@ -1252,7 +1252,10 @@ static int abov_probe(struct i2c_client *client, const struct i2c_device_id *id)
 		return -EIO;
 	}
 
-	pplatData = kzalloc(sizeof(pplatData), GFP_KERNEL);
+	/* pplatData is a pointer (pabov_platform_data_t): size the
+	 * allocation by the struct, not by the pointer.
+	 */
+	pplatData = kzalloc(sizeof(*pplatData), GFP_KERNEL);
 	if (!pplatData) {
 		LOG_DBG("platform data is required!\n");
 		return -EINVAL;

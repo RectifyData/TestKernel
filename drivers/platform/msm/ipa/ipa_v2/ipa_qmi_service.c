@@ -556,8 +556,11 @@ int qmi_filter_request_send(struct ipa_install_fltr_rule_req_msg_v01 *req)
 		if (req->filter_spec_list[i].is_routing_table_index_valid
 			== false)
 			return -EINVAL;
+		/* Reject INVALID (0) and anything above the last enum value.
+		 * The original "&&" could never be true.
+		 */
 		if ((req->filter_spec_list[i].filter_action <=
-			QMI_IPA_FILTER_ACTION_INVALID_V01) &&
+			QMI_IPA_FILTER_ACTION_INVALID_V01) ||
 			(req->filter_spec_list[i].filter_action >
 			QMI_IPA_FILTER_ACTION_EXCEPTION_V01))
 			return -EINVAL;
