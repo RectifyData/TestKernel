@@ -1393,6 +1393,9 @@ int samsung_flash_level_node_create(void)
 
 static int32_t msm_flash_platform_probe(struct platform_device *pdev)
 {
+#ifdef SS_FLASH_LEVEL
+	int node_rc;
+#endif
 	int32_t rc = 0;
 	struct msm_flash_ctrl_t *flash_ctrl = NULL;
 	struct msm_camera_cci_client *cci_client = NULL;

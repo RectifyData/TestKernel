@@ -581,6 +581,7 @@ static ssize_t proc_sys_call_handler(struct file *filp, void __user *buf,
 	struct ctl_table *table = PROC_I(inode)->sysctl_entry;
 	ssize_t error;
 	size_t res;
+	void *new_buf = NULL;
 
 	if (IS_ERR(head))
 		return PTR_ERR(head);
