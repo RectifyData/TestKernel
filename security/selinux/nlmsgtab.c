@@ -158,13 +158,16 @@ int selinux_nlmsg_lookup(u16 sclass, u16 nlmsg_type, u32 *perm)
 		case SECCLASS_NETLINK_ROUTE_SOCKET:
 			*perm = NETLINK_ROUTE_SOCKET__NLMSG;
 			return 0;
+		case SECCLASS_NETLINK_TCPDIAG_SOCKET:
+			*perm = NETLINK_TCPDIAG_SOCKET__NLMSG;
+			return 0;
 		case SECCLASS_NETLINK_XFRM_SOCKET:
 			*perm = NETLINK_XFRM_SOCKET__NLMSG;
 			return 0;
+		case SECCLASS_NETLINK_AUDIT_SOCKET:
+			*perm = NETLINK_AUDIT_SOCKET__NLMSG;
+			return 0;
 		default:
-			/* Older class maps lack the aggregate nlmsg permission for
-			 * tcpdiag and audit; keep using their per-message tables.
-			 */
 			break;
 		}
 	}
