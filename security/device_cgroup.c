@@ -5,6 +5,7 @@
  */
 
 #include <linux/device_cgroup.h>
+#include <linux/bpf-cgroup.h>
 #include <linux/cgroup.h>
 #include <linux/ctype.h>
 #include <linux/list.h>

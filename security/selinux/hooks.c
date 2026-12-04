@@ -5127,7 +5127,25 @@ static int selinux_nlmsg_perm(struct sock *sk, struct sk_buff *skb)
 
 		rc = selinux_nlmsg_lookup(sclass, nlh->nlmsg_type, &perm);
 		if (rc == 0) {
-			rc = sock_has_perm(current, sk, perm);
+			if (selinux_policycap_netlink_xperm) {
+				struct common_audit_data ad;
+				struct lsm_network_audit net = {0,};
+				struct sk_security_struct *sksec = sk->sk_security;
+
+				if (sksec->sid == SECINITSID_KERNEL)
+					rc = 0;
+				else {
+					ad.type = LSM_AUDIT_DATA_NET;
+					ad.u.net = &net;
+					ad.u.net->sk = sk;
+					rc = avc_has_extended_perms(task_sid(current),
+							sksec->sid, sksec->sclass, perm,
+							nlh->nlmsg_type >> 8,
+							nlh->nlmsg_type & 0xff, &ad);
+				}
+			} else {
+				rc = sock_has_perm(current, sk, perm);
+			}
 			if (rc)
 				return rc;
 		} else if (rc == -EINVAL) {

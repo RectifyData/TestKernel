@@ -1554,6 +1554,7 @@ struct sock *sk_alloc(struct net *net, int family, gfp_t priority,
 		/* END_OF_KNOX_NPA */
 		
 		sk->sk_prot = sk->sk_prot_creator = prot;
+		sk->sk_kern_sock = kern;
 		sock_lock_init(sk);
 		sk->sk_net_refcnt = kern ? 0 : 1;
 		if (likely(sk->sk_net_refcnt))

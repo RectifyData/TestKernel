@@ -69,6 +69,10 @@ enum {
 	POLICYDB_CAPABILITY_NETPEER,
 	POLICYDB_CAPABILITY_OPENPERM,
 	POLICYDB_CAPABILITY_REDHAT1,
+	POLICYDB_CAPABILITY_GENFS_SECLABEL_SYMLINKS,
+	POLICYDB_CAPABILITY_IOCTL_SKIP_CLOEXEC,
+	POLICYDB_CAPABILITY_USERSPACE_INITIAL_CONTEXT,
+	POLICYDB_CAPABILITY_NETLINK_XPERM,
 	POLICYDB_CAPABILITY_ALWAYSNETWORK,
 	__POLICYDB_CAPABILITY_MAX
 };
@@ -77,6 +81,7 @@ enum {
 extern int selinux_android_netlink_route;
 extern int selinux_policycap_netpeer;
 extern int selinux_policycap_openperm;
+extern int selinux_policycap_netlink_xperm;
 extern int selinux_policycap_alwaysnetwork;
 
 /*

@@ -87,6 +87,7 @@
 #include <linux/wireless.h>
 #include <linux/nsproxy.h>
 #include <linux/magic.h>
+#include <linux/bpf-cgroup.h>
 #include <linux/slab.h>
 #include <linux/xattr.h>
 #include <linux/seemp_api.h>
@@ -1801,14 +1802,40 @@ SYSCALL_DEFINE5(setsockopt, int, fd, int, level, int, optname,
 		if (err)
 			goto out_put;
 
-		if (level == SOL_SOCKET)
-			err =
-			    sock_setsockopt(sock, level, optname, optval,
-					    optlen);
-		else
-			err =
-			    sock->ops->setsockopt(sock, level, optname, optval,
-						  optlen);
+		err = BPF_CGROUP_RUN_PROG_SETSOCKOPT(sock->sk, &new_level,
+						     &new_optname, optval,
+						     &new_optlen,
+						     &kernel_optval);
+		if (err < 0)
+			goto out_put;
+		if (err > 0) {
+			err = 0;
+			goto out_put;
+		}
+
+		if (kernel_optval) {
+			mm_segment_t old_fs = get_fs();
+			char __user *koptval = (char __user *)kernel_optval;
+
+			set_fs(KERNEL_DS);
+			if (new_level == SOL_SOCKET)
+				err = sock_setsockopt(sock, new_level,
+						      new_optname,
+						      koptval, new_optlen);
+			else
+				err = sock->ops->setsockopt(sock, new_level,
+						    new_optname, koptval,
+						    new_optlen);
+			set_fs(old_fs);
+			kfree(kernel_optval);
+		} else if (new_level == SOL_SOCKET) {
+			err = sock_setsockopt(sock, new_level, new_optname,
+					      optval, new_optlen);
+		} else {
+			err = sock->ops->setsockopt(sock, new_level,
+						    new_optname, optval,
+						    new_optlen);
+		}
 out_put:
 		fput_light(sock->file, fput_needed);
 	}
@@ -1831,15 +1858,23 @@ SYSCALL_DEFINE5(getsockopt, int, fd, int, level, int, optname,
 		err = security_socket_getsockopt(sock, level, optname);
 		if (err)
 			goto out_put;
+		if (get_user(max_optlen, optlen)) {
+			err = -EFAULT;
+			goto out_put;
+		}
+
 
 		if (level == SOL_SOCKET)
 			err =
 			    sock_getsockopt(sock, level, optname, optval,
 					    optlen);
 		else
-			err =
-			    sock->ops->getsockopt(sock, level, optname, optval,
-						  optlen);
+			err = sock->ops->getsockopt(sock, level, optname,
+						    optval, optlen);
+
+		err = BPF_CGROUP_RUN_PROG_GETSOCKOPT(sock->sk, level,
+						     optname, optval, optlen,
+						     max_optlen, err);
 out_put:
 		fput_light(sock->file, fput_needed);
 	}

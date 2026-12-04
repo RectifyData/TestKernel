@@ -60,7 +60,8 @@ static struct msm_camera_i2c_fn_t msm_sensor_cci_func_tbl = {
 #define SS_FLASH_LEVEL
 #ifdef SS_FLASH_LEVEL
 static struct device_attribute dev_attr_rear_flash;
-struct class *level_class;
+static struct class *level_class;
+static struct device *level_device;
 struct msm_flash_ctrl_t *my_flash_ctrl = NULL;
 static int32_t flash_level = 0;
 #endif
@@ -1351,27 +1352,41 @@ static DEVICE_ATTR(rear_flash, 0664, show_rear_flash, store_rear_flash);
 
 int samsung_flash_level_node_create(void)
 {
-        int32_t rc = 0;
-        struct device *level_device;
+	int rc;
 
-        level_class = class_create(THIS_MODULE, "camera");
-                pr_err("kzalloc for tp_gesture_device failed!\n");
-        level_device = kzalloc(sizeof(struct device), GFP_KERNEL);
+	if (level_device)
+		return 0;
 
-        if (!level_device) {
-                pr_err("kzalloc for tp_gesture_device failed!\n");
-        }
+	level_class = class_create(THIS_MODULE, "camera");
+	if (IS_ERR(level_class)) {
+		rc = PTR_ERR(level_class);
+		level_class = NULL;
+		pr_err("Failed to create camera class: %d\n", rc);
+		return rc;
+	}
 
-        level_device = device_create(level_class, NULL, 0, NULL, "flash");
-        if (rc){
-                pr_err("device_register for tp_gesture failed!\n");
-        }
-        rc = device_create_file(level_device, &dev_attr_rear_flash);
-        if (rc < 0){
-                pr_err("failed: dual camera sys");
-                kfree(level_device);//bug 621311,jiaozhibin.wt,add,2021/01/19,86117 project for fix resource leak
-        }
-        return rc;
+	/* device_create() owns allocation and registration of the device. */
+	level_device = device_create(level_class, NULL, 0, NULL, "flash");
+	if (IS_ERR(level_device)) {
+		rc = PTR_ERR(level_device);
+		level_device = NULL;
+		class_destroy(level_class);
+		level_class = NULL;
+		pr_err("Failed to create flash device: %d\n", rc);
+		return rc;
+	}
+
+	rc = device_create_file(level_device, &dev_attr_rear_flash);
+	if (rc) {
+		pr_err("Failed to create rear_flash sysfs file: %d\n", rc);
+		device_destroy(level_class, level_device->devt);
+		level_device = NULL;
+		class_destroy(level_class);
+		level_class = NULL;
+		return rc;
+	}
+
+	return 0;
 }
 #endif
 //--bug 600732,jiaozhibin.wt,modify,2020/12/21,86117 project for add flash node
@@ -1451,8 +1466,12 @@ static int32_t msm_flash_platform_probe(struct platform_device *pdev)
 
 //+ExtB P200121-02469 [camera-BSP][feature],yinjie.wt add 2020/02/20 for flash level
 #ifdef SS_FLASH_LEVEL
-        samsung_flash_level_node_create();
-        my_flash_ctrl = flash_ctrl;
+	my_flash_ctrl = flash_ctrl;
+	node_rc = samsung_flash_level_node_create();
+	if (node_rc)
+		dev_warn(&pdev->dev,
+			 "Unable to create optional rear_flash sysfs node: %d\n",
+			 node_rc);
 #endif
 //-ExtB P200121-02469 [camera-BSP][feature],yinjie.wt add 2020/02/20 for flash level
 

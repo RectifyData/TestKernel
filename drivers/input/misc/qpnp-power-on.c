@@ -252,6 +252,7 @@ module_param_named(
 );
 
 static struct qpnp_pon *sys_reset_dev;
+static struct device *sec_powerkey_dev;
 static DEFINE_SPINLOCK(spon_list_slock);
 static LIST_HEAD(spon_dev_list);
 
@@ -2385,7 +2386,6 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 	struct qpnp_pon *pon;
 	unsigned int base;
 	struct device_node *node = NULL;
-	struct device *sec_powerkey;
 	u32 delay = 0, s3_debounce = 0;
 	int rc, sys_reset, index;
 	int reason_index_offset = 0;
@@ -2869,8 +2869,44 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 
 	//bug438403,wuyuexiu_wt,add,2019/4/16,add hardware id
 	probe_hardwareid_and_set();
-	printk("Add qpnp_pon_probe end\n");
 
+	/* sec_powerkey is a global sysfs name; only the primary PMIC
+	 * may create it.  Secondary PON devices otherwise collide with
+	 * the first device during multi-PMIC probe.
+	 */
+	if (sys_reset) {
+#if defined(CONFIG_DRV_SAMSUNG)
+		sec_powerkey_dev = sec_device_create(8, pon, "sec_powerkey");
+#else
+		sec_powerkey_dev = device_create(sec_class, NULL, 8, pon,
+						 "sec_powerkey");
+#endif
+		if (IS_ERR_OR_NULL(sec_powerkey_dev)) {
+			dev_err(&pdev->dev,
+				"Failed to create device(sec_powerkey)\n");
+			sec_powerkey_dev = NULL;
+		} else {
+			rc = device_create_file(
+						sec_powerkey_dev,
+						&dev_attr_sec_powerkey_pressed);
+			if (rc) {
+				dev_err(&pdev->dev,
+					"Failed to create sec_powerkey sysfs file: %d\n",
+					rc);
+#if defined(CONFIG_DRV_SAMSUNG)
+				sec_device_destroy(sec_powerkey_dev->devt);
+#else
+				device_destroy(sec_class,
+					       sec_powerkey_dev->devt);
+#endif
+				sec_powerkey_dev = NULL;
+			} else {
+				dev_set_drvdata(sec_powerkey_dev, pon);
+			}
+		}
+	}
+
+	dev_info(&pdev->dev, "Add qpnp_pon_probe end\n");
 	qpnp_pon_debugfs_init(pdev);
 	return 0;
 

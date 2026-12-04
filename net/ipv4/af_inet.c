@@ -88,6 +88,7 @@
 #include <linux/poll.h>
 #include <linux/netfilter_ipv4.h>
 #include <linux/random.h>
+#include <linux/bpf-cgroup.h>
 #include <linux/slab.h>
 
 #include <asm/uaccess.h>
@@ -393,7 +394,12 @@ lookup_protocol:
 	if (sk->sk_prot->init) {
 		err = sk->sk_prot->init(sk);
 		if (err)
-			sk_common_release(sk);
+			goto out_sk_release;
+	}
+	if (!kern) {
+		err = BPF_CGROUP_RUN_PROG_INET_SOCK(sk);
+		if (err)
+			goto out_sk_release;
 	}
 out:
 	return err;
@@ -414,6 +420,9 @@ int inet_release(struct socket *sock)
 
 	if (sk) {
 		long timeout;
+		if (!sk->sk_kern_sock)
+			BPF_CGROUP_RUN_PROG_INET_SOCK_RELEASE(sk);
+
 
 		/* Applications forget to leave groups before exiting */
 		ip_mc_drop_socket(sk);
@@ -561,13 +570,16 @@ int inet_dgram_connect(struct socket *sock, struct sockaddr *uaddr,
 	struct sock *sk = sock->sk;
 
 	if (addr_len < sizeof(uaddr->sa_family))
+
+	/* IPV6_ADDRFORM can change sk->sk_prot under us. */
+	prot = READ_ONCE(sk->sk_prot);
 		return -EINVAL;
 	if (uaddr->sa_family == AF_UNSPEC)
 		return sk->sk_prot->disconnect(sk, flags);
 
 	if (!inet_sk(sk)->inet_num && inet_autobind(sk))
 		return -EAGAIN;
-	return sk->sk_prot->connect(sk, uaddr, addr_len);
+	return prot->connect(sk, uaddr, addr_len);
 }
 EXPORT_SYMBOL(inet_dgram_connect);
 
@@ -644,6 +656,16 @@ int __inet_stream_connect(struct socket *sock, struct sockaddr *uaddr,
 		err = -EISCONN;
 		if (sk->sk_state != TCP_CLOSE)
 			goto out;
+		if (uaddr && BPF_CGROUP_PRE_CONNECT_ENABLED(sk)) {
+			if (addr_len >= 0 && addr_len <= sizeof(addr)) {
+				memcpy(&addr, uaddr, addr_len);
+				uaddr = (struct sockaddr *)&addr;
+			}
+			err = sk->sk_prot->pre_connect(sk, uaddr, addr_len);
+			if (err)
+				goto out;
+		}
+
 
 		err = sk->sk_prot->connect(sk, uaddr, addr_len);
 		if (err < 0)

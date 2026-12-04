@@ -434,7 +434,7 @@ int avtab_read_item(struct avtab *a, void *fp, struct policydb *pol,
 	if (vers < POLICYDB_VERSION_AVTAB) {
 		rc = next_entry(buf32, fp, sizeof(u32));
 		if (rc) {
-			printk(KERN_ERR "SELinux: avtab: truncated entry\n");
+			pr_err("SELinux: avtab: truncated entry\n");
 			return rc;
 		}
 		items2 = le32_to_cpu(buf32[0]);
@@ -505,7 +505,7 @@ int avtab_read_item(struct avtab *a, void *fp, struct policydb *pol,
 
 	rc = next_entry(buf16, fp, sizeof(u16)*4);
 	if (rc) {
-		printk(KERN_ERR "SELinux: avtab: truncated entry\n");
+		pr_err("SELinux: avtab: truncated entry\n");
 		return rc;
 	}
 
@@ -552,10 +552,12 @@ int avtab_read_item(struct avtab *a, void *fp, struct policydb *pol,
 			printk(KERN_ERR "SELinux: avtab: truncated entry\n");
 			return rc;
 		}
-		if (avtab_android_m_compat ||
-			    ((xperms.specified != AVTAB_XPERMS_IOCTLFUNCTION) &&
-			    (xperms.specified != AVTAB_XPERMS_IOCTLDRIVER) &&
-			    (vers == POLICYDB_VERSION_XPERMS_IOCTL))) {
+
+		if (xperms.specified != AVTAB_XPERMS_NLMSG &&
+		    (avtab_android_m_compat ||
+		     ((xperms.specified != AVTAB_XPERMS_IOCTLFUNCTION) &&
+		      (xperms.specified != AVTAB_XPERMS_IOCTLDRIVER) &&
+		      (vers == POLICYDB_VERSION_XPERMS_IOCTL)))) {
 			xperms.driver = xperms.specified;
 			if (android_m_compat_optype)
 				xperms.specified = AVTAB_XPERMS_IOCTLDRIVER;
@@ -571,7 +573,7 @@ int avtab_read_item(struct avtab *a, void *fp, struct policydb *pol,
 		}
 		rc = next_entry(buf32, fp, sizeof(u32)*ARRAY_SIZE(xperms.perms.p));
 		if (rc) {
-			printk(KERN_ERR "SELinux: avtab: truncated entry\n");
+			pr_err("SELinux: avtab: truncated entry\n");
 			return rc;
 		}
 		for (i = 0; i < ARRAY_SIZE(xperms.perms.p); i++)
@@ -663,7 +665,8 @@ int avtab_write_item(struct policydb *p, struct avtab_node *cur, void *fp)
 		return rc;
 
 	if (cur->key.specified & AVTAB_XPERMS) {
-		if (avtab_android_m_compat == 0) {
+		if (avtab_android_m_compat == 0 ||
+	    cur->datum.u.xperms->specified == AVTAB_XPERMS_NLMSG) {
 			rc = put_entry(&cur->datum.u.xperms->specified,
 					sizeof(u8), 1, fp);
 			if (rc)

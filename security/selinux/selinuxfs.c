@@ -46,7 +46,11 @@ static char *policycap_names[] = {
 	"network_peer_controls",
 	"open_perms",
 	"redhat1",
-	"always_check_network"
+	"always_check_network",
+	"genfs_seclabel_symlinks",
+	"ioctl_skip_cloexec",
+	"userspace_initial_context",
+	"netlink_xperm"
 };
 
 unsigned int selinux_checkreqprot = CONFIG_SECURITY_SELINUX_CHECKREQPROT_VALUE;
