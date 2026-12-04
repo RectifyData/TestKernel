@@ -261,10 +261,8 @@ lookup_protocol:
 		 */
 		inet->inet_sport = htons(inet->inet_num);
 		err = sk->sk_prot->hash(sk);
-		if (err) {
-			sk_common_release(sk);
-			goto out;
-		}
+		if (err)
+			goto out_sk_release;
 	}
 	if (sk->sk_prot->init) {
 		err = sk->sk_prot->init(sk);
@@ -280,6 +278,10 @@ out:
 	return err;
 out_rcu_unlock:
 	rcu_read_unlock();
+	goto out;
+out_sk_release:
+	sk_common_release(sk);
+	sock->sk = NULL;
 	goto out;
 }
 
@@ -548,11 +550,11 @@ int inet6_getname(struct socket *sock, struct sockaddr *uaddr,
 		sin->sin6_port = inet->inet_sport;
 	}
 	sin->sin6_scope_id = ipv6_iface_scope_id(&sin->sin6_addr,
+						 sk->sk_bound_dev_if);
 	BPF_CGROUP_RUN_SA_PROG_LOCK(sk, (struct sockaddr *)sin,
 				    peer ? BPF_CGROUP_INET6_GETPEERNAME :
 					   BPF_CGROUP_INET6_GETSOCKNAME,
 				    NULL);
-						 sk->sk_bound_dev_if);
 	*uaddr_len = sizeof(*sin);
 	return 0;
 }
