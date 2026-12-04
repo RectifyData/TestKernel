@@ -1435,7 +1435,7 @@ static int qg_get_cc_soc(void *data, int *cc_soc)
 		return -ENODEV;
 
 	if (chip->cc_soc == INT_MIN)
-		return -EINVAL;
+		return -ENODATA;
 
 	*cc_soc = chip->cc_soc;
 
