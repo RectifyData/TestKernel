@@ -1791,6 +1791,8 @@ SYSCALL_DEFINE5(setsockopt, int, fd, int, level, int, optname,
 		char __user *, optval, int, optlen)
 {
 	int err, fput_needed;
+	int new_level = level, new_optname = optname, new_optlen = optlen;
+	char *kernel_optval = NULL;
 	struct socket *sock;
 
 	if (optlen < 0)
@@ -1851,6 +1853,7 @@ SYSCALL_DEFINE5(getsockopt, int, fd, int, level, int, optname,
 		char __user *, optval, int __user *, optlen)
 {
 	int err, fput_needed;
+	int max_optlen;
 	struct socket *sock;
 
 	sock = sockfd_lookup_light(fd, &err, &fput_needed);
