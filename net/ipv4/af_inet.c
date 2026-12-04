@@ -643,7 +643,12 @@ int __inet_stream_connect(struct socket *sock, struct sockaddr *uaddr,
 	 * __inet_stream_connect().
 	 */
 	if (uaddr) {
-		if (addr_len < sizeof(uaddr->sa_family))
+		/* The BPF sock_addr context and protocol handlers consume a
+		 * sockaddr_storage-sized kernel buffer. Never pass an oversized
+		 * address through to pre_connect or the protocol connect method.
+		 */
+		if (addr_len < sizeof(uaddr->sa_family) ||
+		    addr_len > sizeof(addr))
 			return -EINVAL;
 
 		if (uaddr->sa_family == AF_UNSPEC) {
