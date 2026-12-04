@@ -1811,7 +1811,8 @@ static ssize_t show_dcam_cal(struct device *dev, struct device_attribute *attr, 
 		return snprintf(buf, PAGE_SIZE, "%s\n","0");
 }
 //-bug 600732,huangguoyong.wt, add,2020/11/16,86118 project camera kernel code for bring up(dual camera)
-static DEVICE_ATTR(dcam_cal, 0664, show_dcam_cal, NULL);
+/* Read-only: show_dcam_cal has no store callback. */
+static DEVICE_ATTR(dcam_cal, 0444, show_dcam_cal, NULL);
 #endif
 static int32_t msm_sensor_driver_platform_probe(struct platform_device *pdev)
 {
