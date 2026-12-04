@@ -5,9 +5,12 @@ on:
     branches: [main]
     paths:
       - 'arch/arm64/kernel/mops_emu.c'
+      - 'arch/arm64/kernel/sve_emu.c'
       - 'scripts/a20s/test-mops-emu.sh'
       - 'scripts/a20s/collect-boot-evidence.sh'
+      - 'scripts/a20s/zram-writeback.sh'
       - 'scripts/a20s/release-notes.py'
+      - 'scripts/a20s/kernel-capabilities.py'
       - 'build_kernel.sh'
       - '.github/workflows/a20s-regression.yml'
 permissions:
@@ -25,6 +28,9 @@ jobs:
           persist-credentials: false
       - run: bash scripts/a20s/test-mops-emu.sh
       - run: |
-          bash -n build_kernel.sh scripts/a20s/collect-boot-evidence.sh scripts/a20s/test-mops-emu.sh
+          # bash -n only validates its first file argument, so check each script on its own.
+          for script in build_kernel.sh scripts/a20s/collect-boot-evidence.sh scripts/a20s/test-mops-emu.sh; do
+            bash -n "$script"
+          done
           sh -n scripts/a20s/zram-writeback.sh
           python3 -m py_compile scripts/a20s/release-notes.py scripts/a20s/kernel-capabilities.py
