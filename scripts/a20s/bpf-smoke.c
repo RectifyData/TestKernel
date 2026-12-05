@@ -298,6 +298,38 @@ static int test_kprobe_probe_read_helper(enum bpf_func_id helper)
     return 0;
 }
 
+static int test_kprobe_attach_cookie_helper(void)
+{
+    static const char license[] = "GPL";
+    char log[4096] = {0};
+    struct bpf_insn insns[] = {
+        { .code = BPF_JMP | BPF_CALL,
+          .imm = BPF_FUNC_get_attach_cookie },
+        { .code = BPF_JMP | BPF_EXIT },
+    };
+    union bpf_attr a = {0};
+    int fd;
+
+    a.prog_type = BPF_PROG_TYPE_KPROBE;
+    a.insn_cnt = sizeof(insns) / sizeof(insns[0]);
+    a.insns = (uintptr_t)insns;
+    a.license = (uintptr_t)license;
+    a.log_buf = (uintptr_t)log;
+    a.log_size = sizeof(log);
+    a.log_level = 1;
+
+    fd = bpf_call(BPF_PROG_LOAD, &a);
+    if (fd < 0) {
+        fprintf(stderr, "KPROBE get_attach_cookie failed to load: %s; verifier: %s\n",
+                strerror(errno), log);
+        return 1;
+    }
+
+    close(fd);
+    puts("PASS KPROBE get_attach_cookie helper is available");
+    return 0;
+}
+
 /* Check verifier dispatch without installing traffic filters on the device. */
 static int test_relative_read(enum bpf_prog_type type, int expected)
 {
@@ -374,6 +406,7 @@ int main(void)
                    "BPF object command ABI mismatch");
     _Static_assert(BPF_MAP_FREEZE == 22, "BPF syscall ABI mismatch");
     _Static_assert(BPF_FUNC_skb_load_bytes_relative == 68, "BPF helper ABI mismatch");
+    _Static_assert(BPF_FUNC_get_attach_cookie == 174, "BPF get_attach_cookie helper ABI mismatch");
     _Static_assert(BPF_HDR_START_MAC == 0 && BPF_HDR_START_NET == 1,
                    "BPF header mode ABI mismatch");
     return test(BPF_MAP_TYPE_HASH) | test(BPF_MAP_TYPE_LRU_HASH) |
@@ -383,6 +416,7 @@ int main(void)
            test_kprobe_probe_read_helper(BPF_FUNC_probe_read_kernel) |
            test_kprobe_probe_read_helper(BPF_FUNC_probe_read_user_str) |
            test_kprobe_probe_read_helper(BPF_FUNC_probe_read_kernel_str) |
+           test_kprobe_attach_cookie_helper() |
            test_relative_read(BPF_PROG_TYPE_SOCKET_FILTER, 1) |
            test_relative_read(BPF_PROG_TYPE_CGROUP_SKB, 1) |
            test_relative_read(BPF_PROG_TYPE_SCHED_CLS, 1) |
