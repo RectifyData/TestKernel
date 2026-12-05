@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -89,15 +90,26 @@ static int test_blocked_ports_array(void)
     uint32_t key = 1023;
     uint64_t value = 0x8000000000000001ULL;
     uint64_t result = 0;
+    uint64_t *mapped = MAP_FAILED;
+    size_t page_size = (size_t)sysconf(_SC_PAGESIZE);
+    size_t map_size = 1024 * sizeof(uint64_t);
+    size_t mmap_size;
     int fd, rc = 1;
+
+    if (!page_size || (page_size & (page_size - 1))) {
+        fprintf(stderr, "invalid system page size\\n");
+        return 1;
+    }
+    mmap_size = (map_size + page_size - 1) & ~(page_size - 1);
 
     a.map_type = BPF_MAP_TYPE_ARRAY;
     a.key_size = sizeof(key);
     a.value_size = sizeof(value);
     a.max_entries = 1024;
+    a.map_flags = BPF_F_MMAPABLE;
     /*
      * Exercise the full 16-byte UAPI name field without a NUL terminator.
-     * The kernel must safely store the 15-character BPF object name.
+     * The map must be an actual mmapable array, not just accept the flag.
      */
     memcpy(a.map_name, "blocked_ports_map", sizeof(a.map_name));
 
@@ -116,12 +128,32 @@ static int test_blocked_ports_array(void)
         info.key_size != sizeof(key) ||
         info.value_size != sizeof(value) ||
         info.max_entries != 1024 ||
+        !(info.map_flags & BPF_F_MMAPABLE) ||
         memcmp(info.name, "blocked_ports_m", BPF_OBJ_NAME_LEN - 1) ||
         info.name[BPF_OBJ_NAME_LEN - 1] != '\\0') {
-        fprintf(stderr, "blocked_ports_map metadata or truncated name mismatch\\n");
+        fprintf(stderr, "blocked_ports_map metadata or mmap flag mismatch\\n");
         goto out;
     }
 
+    mapped = mmap(NULL, mmap_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (mapped == MAP_FAILED) {
+        perror("blocked_ports_map mmap");
+        goto out;
+    }
+
+    /* Userspace -> kernel map visibility. */
+    mapped[key] = value;
+    memset(&a, 0, sizeof(a));
+    a.map_fd = fd;
+    a.key = (uintptr_t)&key;
+    a.value = (uintptr_t)&result;
+    if (bpf_call(BPF_MAP_LOOKUP_ELEM, &a) || result != value) {
+        fprintf(stderr, "blocked_ports_map mmap write not visible to BPF lookup\\n");
+        goto out;
+    }
+
+    /* BPF syscall -> userspace mapping visibility. */
+    value = 0x123456789abcdef0ULL;
     memset(&a, 0, sizeof(a));
     a.map_fd = fd;
     a.key = (uintptr_t)&key;
@@ -130,17 +162,16 @@ static int test_blocked_ports_array(void)
         perror("blocked_ports_map update");
         goto out;
     }
-
-    a.value = (uintptr_t)&result;
-    if (bpf_call(BPF_MAP_LOOKUP_ELEM, &a) || result != value) {
-        fprintf(stderr, "blocked_ports_map lookup mismatch: %#llx\\n",
-                (unsigned long long)result);
+    if (mapped[key] != value) {
+        fprintf(stderr, "blocked_ports_map BPF update not visible in mmap\\n");
         goto out;
     }
 
-    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024, 16-byte name truncation\\n");
+    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024, MMAPABLE, bidirectional visibility\\n");
     rc = 0;
 out:
+    if (mapped != MAP_FAILED)
+        munmap(mapped, mmap_size);
     close(fd);
     return rc;
 }
