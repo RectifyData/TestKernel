@@ -6,9 +6,13 @@
  * published by the Free Software Foundation.
  */
 #include <linux/highmem.h>
+#include <linux/init.h>
+#include <linux/kernel.h>
+#include <linux/mm.h>
 #include <linux/ptrace.h>
 #include <linux/uprobes.h>
 
+#include <asm/compat.h>
 #include <asm/kprobes.h>
 
 #include "decode-insn.h"
@@ -21,13 +25,12 @@ void arch_uprobe_copy_ixol(struct page *page, unsigned long vaddr,
 	void *xol_page_kaddr = kmap_atomic(page);
 	void *dst = xol_page_kaddr + (vaddr & ~PAGE_MASK);
 
-	preempt_disable();
-
-	/* Initialize the out-of-line slot and make it executable. */
+	/*
+	 * kmap_atomic() already disables preemption and page faults until
+	 * kunmap_atomic(); do not nest an extra preempt count here.
+	 */
 	memcpy(dst, src, len);
 	flush_uprobe_xol_access(page, vaddr, dst, len);
-
-	preempt_enable();
 	kunmap_atomic(xol_page_kaddr);
 }
 
@@ -39,8 +42,16 @@ unsigned long uprobe_get_swbp_addr(struct pt_regs *regs)
 int arch_uprobe_analyze_insn(struct arch_uprobe *auprobe, struct mm_struct *mm,
 			     unsigned long addr)
 {
-	if (mm->context.flags & MMCF_AARCH32)
+	/*
+	 * This first AArch64 Uprobes implementation uses 4-byte A64
+	 * instructions. Do not install it into a compat AArch32 process,
+	 * whose instruction and breakpoint encodings are different.
+	 */
+#ifdef CONFIG_COMPAT
+	if (is_compat_task())
 		return -ENOTSUPP;
+#endif
+	(void)mm;
 
 	if (!IS_ALIGNED(addr, AARCH64_INSN_SIZE))
 		return -EINVAL;
