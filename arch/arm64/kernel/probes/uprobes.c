@@ -56,8 +56,9 @@ int arch_uprobe_analyze_insn(struct arch_uprobe *auprobe, struct mm_struct *mm,
 	if (!IS_ALIGNED(addr, AARCH64_INSN_SIZE))
 		return -EINVAL;
 
-	switch (arm_kprobe_decode_insn((kprobe_opcode_t *)&auprobe->insn[0],
-				       &auprobe->api)) {
+	switch (arm_probe_decode_insn(
+		le32_to_cpu(*(kprobe_opcode_t *)&auprobe->insn[0]),
+		&auprobe->api)) {
 	case INSN_REJECTED:
 		return -EINVAL;
 	case INSN_GOOD_NO_SLOT:
@@ -110,7 +111,7 @@ bool arch_uprobe_skip_sstep(struct arch_uprobe *auprobe, struct pt_regs *regs)
 	if (!auprobe->simulate)
 		return false;
 
-	insn = *(kprobe_opcode_t *)&auprobe->insn[0];
+	insn = le32_to_cpu(*(kprobe_opcode_t *)&auprobe->insn[0]);
 	addr = instruction_pointer(regs);
 	if (auprobe->api.handler)
 		auprobe->api.handler(insn, addr, regs);
