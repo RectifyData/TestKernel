@@ -332,13 +332,13 @@ static int test_cgroup_skb_socket_lookup_helper(enum bpf_func_id helper)
     fd = bpf_call(BPF_PROG_LOAD, &a);
     if (fd < 0) {
         fprintf(stderr,
-                "CGROUP_SKB socket lookup helper %u failed: %s; verifier: %s\\n",
+                "CGROUP_SKB socket lookup helper %u failed: %s; verifier: %s\n",
                 (unsigned int)helper, strerror(errno), log);
         return 1;
     }
 
     close(fd);
-    printf("PASS CGROUP_SKB socket lookup helper %u and sk_release\\n",
+    printf("PASS CGROUP_SKB socket lookup helper %u and sk_release\n",
            (unsigned int)helper);
     return 0;
 }
