@@ -665,7 +665,7 @@ static int map_create(union bpf_attr *attr)
 	 * without changing validation or map behavior.
 	 */
 	if (diag_blocked_ports)
-		pr_err("BPF_MAP_DIAG blocked_ports: type=%u key=%u value=%u entries=%u flags=%#x numa=%d ifindex=%u inner_fd=%u btf_fd=%u btf_key=%u btf_value=%u btf_vmlinux_value=%u name_len=%u name='%.*s'\\n",
+		pr_err("BPF_MAP_DIAG blocked_ports: type=%u key=%u value=%u entries=%u flags=%#x numa=%d ifindex=%u inner_fd=%u btf_fd=%u btf_key=%u btf_value=%u btf_vmlinux_value=%u name_len=%u name='%.*s'\n",
 		       attr->map_type, attr->key_size, attr->value_size,
 		       attr->max_entries, attr->map_flags, numa_node,
 		       attr->map_ifindex, attr->inner_map_fd, attr->btf_fd,
@@ -677,14 +677,14 @@ static int map_create(union bpf_attr *attr)
 	err = CHECK_ATTR(BPF_MAP_CREATE);
 	if (err) {
 		if (diag_blocked_ports)
-			pr_err("BPF_MAP_DIAG blocked_ports: rejected by CHECK_ATTR (nonzero unknown tail)\\n");
+			pr_err("BPF_MAP_DIAG blocked_ports: rejected by CHECK_ATTR (nonzero unknown tail)\n");
 		return -EINVAL;
 	}
 
 	f_flags = bpf_get_file_flag(attr->map_flags);
 	if (f_flags < 0) {
 		if (diag_blocked_ports)
-			pr_err("BPF_MAP_DIAG blocked_ports: rejected by map access flags: %d\\n",
+			pr_err("BPF_MAP_DIAG blocked_ports: rejected by map access flags: %d\n",
 			       f_flags);
 		return f_flags;
 	}
@@ -693,7 +693,7 @@ static int map_create(union bpf_attr *attr)
 	    ((unsigned int)numa_node >= nr_node_ids ||
 	     !node_online(numa_node))) {
 		if (diag_blocked_ports)
-			pr_err("BPF_MAP_DIAG blocked_ports: rejected by NUMA validation: node=%d nr_nodes=%u\\n",
+			pr_err("BPF_MAP_DIAG blocked_ports: rejected by NUMA validation: node=%d nr_nodes=%u\n",
 			       numa_node, nr_node_ids);
 		return -EINVAL;
 	}
@@ -703,7 +703,7 @@ static int map_create(union bpf_attr *attr)
 	if (IS_ERR(map)) {
 		err = PTR_ERR(map);
 		if (diag_blocked_ports)
-			pr_err("BPF_MAP_DIAG blocked_ports: find_and_alloc_map failed: %d\\n",
+			pr_err("BPF_MAP_DIAG blocked_ports: find_and_alloc_map failed: %d\n",
 			       err);
 		return err;
 	}
@@ -711,7 +711,7 @@ static int map_create(union bpf_attr *attr)
 	err = bpf_obj_name_cpy(map->name, attr->map_name);
 	if (err) {
 		if (diag_blocked_ports)
-			pr_err("BPF_MAP_DIAG blocked_ports: bpf_obj_name_cpy failed: %d\\n",
+			pr_err("BPF_MAP_DIAG blocked_ports: bpf_obj_name_cpy failed: %d\n",
 			       err);
 		goto free_map;
 	}
@@ -726,7 +726,7 @@ static int map_create(union bpf_attr *attr)
 		if (!attr->btf_value_type_id) {
 			err = -EINVAL;
 			if (diag_blocked_ports)
-				pr_err("BPF_MAP_DIAG blocked_ports: BTF key type set without value type\\n");
+				pr_err("BPF_MAP_DIAG blocked_ports: BTF key type set without value type\n");
 			goto free_map;
 		}
 
@@ -734,7 +734,7 @@ static int map_create(union bpf_attr *attr)
 		if (IS_ERR(btf)) {
 			err = PTR_ERR(btf);
 			if (diag_blocked_ports)
-				pr_err("BPF_MAP_DIAG blocked_ports: btf_get_by_fd failed: %d\\n",
+				pr_err("BPF_MAP_DIAG blocked_ports: btf_get_by_fd failed: %d\n",
 				       err);
 			goto free_map;
 		}
@@ -743,7 +743,7 @@ static int map_create(union bpf_attr *attr)
 				    attr->btf_value_type_id);
 		if (err) {
 			if (diag_blocked_ports)
-				pr_err("BPF_MAP_DIAG blocked_ports: map_check_btf failed: %d\\n",
+				pr_err("BPF_MAP_DIAG blocked_ports: map_check_btf failed: %d\n",
 				       err);
 			btf_put(btf);
 			goto free_map;
@@ -759,7 +759,7 @@ static int map_create(union bpf_attr *attr)
 	err = security_bpf_map_alloc(map);
 	if (err) {
 		if (diag_blocked_ports)
-			pr_err("BPF_MAP_DIAG blocked_ports: security_bpf_map_alloc failed: %d\\n",
+			pr_err("BPF_MAP_DIAG blocked_ports: security_bpf_map_alloc failed: %d\n",
 			       err);
 		goto free_map;
 	}
@@ -767,7 +767,7 @@ static int map_create(union bpf_attr *attr)
 	err = bpf_map_alloc_id(map);
 	if (err) {
 		if (diag_blocked_ports)
-			pr_err("BPF_MAP_DIAG blocked_ports: bpf_map_alloc_id failed: %d\\n",
+			pr_err("BPF_MAP_DIAG blocked_ports: bpf_map_alloc_id failed: %d\n",
 			       err);
 		goto free_map_sec;
 	}
@@ -775,7 +775,7 @@ static int map_create(union bpf_attr *attr)
 	err = bpf_map_new_fd(map, f_flags);
 	if (err < 0) {
 		if (diag_blocked_ports)
-			pr_err("BPF_MAP_DIAG blocked_ports: bpf_map_new_fd failed: %d\\n",
+			pr_err("BPF_MAP_DIAG blocked_ports: bpf_map_new_fd failed: %d\n",
 			       err);
 		/* failed to allocate fd.
 		 * bpf_map_put_with_uref() is needed because the above
@@ -788,7 +788,7 @@ static int map_create(union bpf_attr *attr)
 	}
 
 	if (diag_blocked_ports)
-		pr_err("BPF_MAP_DIAG blocked_ports: created successfully, fd=%d\\n", err);
+		pr_err("BPF_MAP_DIAG blocked_ports: created successfully, fd=%d\n", err);
 
 	return err;
 
