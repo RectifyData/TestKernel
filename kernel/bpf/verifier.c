@@ -3677,7 +3677,16 @@ static int check_func_arg(struct bpf_verifier_env *env, u32 regno,
 		}
 	} else if (arg_type == ARG_PTR_TO_SOCKET) {
 		expected_type = PTR_TO_SOCKET;
-		if (type != expected_type)
+		/*
+		 * Android Tethering 5.10 netd BPF objects can pass skb->sk as
+		 * PTR_TO_SOCK_COMMON to sk_storage_get(). That helper checks
+		 * sk_fullsock() before accessing full struct sock fields, so the
+		 * common-prefix pointer is safe for this helper only. Keep the
+		 * exception away from sk_storage_delete().
+		 */
+		if (type != expected_type &&
+		    !(type == PTR_TO_SOCK_COMMON &&
+		      meta->func_id == BPF_FUNC_sk_storage_get))
 			goto err_type;
 	} else if (arg_type == ARG_PTR_TO_SPIN_LOCK) {
 		if (meta->func_id == BPF_FUNC_spin_lock) {
