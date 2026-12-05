@@ -83,7 +83,70 @@ out:
 }
 
 /* Exercise the exact plain ARRAY map shape used by Android 17 netd. */
+/* Exercise the exact plain ARRAY map shape used by Android 17 netd. */
 static int test_blocked_ports_array(void)
+{
+    union bpf_attr a = {0};
+    struct bpf_map_info info = {0};
+    uint32_t key = 1023;
+    uint64_t value = 0x8000000000000001ULL;
+    uint64_t result = 0;
+    int fd, rc = 1;
+
+    a.map_type = BPF_MAP_TYPE_ARRAY;
+    a.key_size = sizeof(key);
+    a.value_size = sizeof(value);
+    a.max_entries = 1024;
+    /* Android netd's blocked_ports_map is a normal, non-mmapable ARRAY. */
+    memcpy(a.map_name, "blocked_ports_map", sizeof(a.map_name));
+
+    fd = bpf_call(BPF_MAP_CREATE, &a);
+    if (fd < 0) {
+        perror("blocked_ports_map create");
+        return 1;
+    }
+
+    memset(&a, 0, sizeof(a));
+    a.info.bpf_fd = fd;
+    a.info.info_len = sizeof(info);
+    a.info.info = (uintptr_t)&info;
+    if (bpf_call(BPF_OBJ_GET_INFO_BY_FD, &a) ||
+        info.type != BPF_MAP_TYPE_ARRAY ||
+        info.key_size != sizeof(key) ||
+        info.value_size != sizeof(value) ||
+        info.max_entries != 1024 ||
+        info.map_flags != 0 ||
+        memcmp(info.name, "blocked_ports_m", BPF_OBJ_NAME_LEN - 1) ||
+        info.name[BPF_OBJ_NAME_LEN - 1] != '\0') {
+        fprintf(stderr, "blocked_ports_map metadata or truncated name mismatch\n");
+        goto out;
+    }
+
+    memset(&a, 0, sizeof(a));
+    a.map_fd = fd;
+    a.key = (uintptr_t)&key;
+    a.value = (uintptr_t)&value;
+    if (bpf_call(BPF_MAP_UPDATE_ELEM, &a)) {
+        perror("blocked_ports_map update");
+        goto out;
+    }
+
+    a.value = (uintptr_t)&result;
+    if (bpf_call(BPF_MAP_LOOKUP_ELEM, &a) || result != value) {
+        fprintf(stderr, "blocked_ports_map lookup mismatch: %#llx\n",
+                (unsigned long long)result);
+        goto out;
+    }
+
+    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024, flags=0, 16-byte name truncation\n");
+    rc = 0;
+out:
+    close(fd);
+    return rc;
+}
+
+/* Exercise BPF_F_MMAPABLE independently of Android netd's map definition. */
+static int test_mmapable_array(void)
 {
     union bpf_attr a = {0};
     struct bpf_map_info info = {0};
@@ -109,15 +172,11 @@ static int test_blocked_ports_array(void)
     a.value_size = sizeof(value);
     a.max_entries = 1024;
     a.map_flags = BPF_F_MMAPABLE;
-    /*
-     * Exercise the full 16-byte UAPI name field without a NUL terminator.
-     * The map must be an actual mmapable array, not just accept the flag.
-     */
-    memcpy(a.map_name, "blocked_ports_map", sizeof(a.map_name));
+    memcpy(a.map_name, "mmap_smoke", sizeof("mmap_smoke"));
 
     fd = bpf_call(BPF_MAP_CREATE, &a);
     if (fd < 0) {
-        perror("blocked_ports_map create");
+        perror("mmapable ARRAY create");
         return 1;
     }
 
@@ -131,15 +190,14 @@ static int test_blocked_ports_array(void)
         info.value_size != sizeof(value) ||
         info.max_entries != 1024 ||
         !(info.map_flags & BPF_F_MMAPABLE) ||
-        memcmp(info.name, "blocked_ports_m", BPF_OBJ_NAME_LEN - 1) ||
-        info.name[BPF_OBJ_NAME_LEN - 1] != '\0') {
-        fprintf(stderr, "blocked_ports_map metadata or mmap flag mismatch\n");
+        strcmp(info.name, "mmap_smoke")) {
+        fprintf(stderr, "mmapable ARRAY metadata mismatch\n");
         goto out;
     }
 
     mapped = mmap(NULL, mmap_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (mapped == MAP_FAILED) {
-        perror("blocked_ports_map mmap");
+        perror("mmapable ARRAY mmap");
         goto out;
     }
 
@@ -150,7 +208,7 @@ static int test_blocked_ports_array(void)
     a.key = (uintptr_t)&key;
     a.value = (uintptr_t)&result;
     if (bpf_call(BPF_MAP_LOOKUP_ELEM, &a) || result != value) {
-        fprintf(stderr, "blocked_ports_map mmap write not visible to BPF lookup\n");
+        fprintf(stderr, "mmapable ARRAY userspace write not visible to lookup\n");
         goto out;
     }
 
@@ -161,11 +219,11 @@ static int test_blocked_ports_array(void)
     a.key = (uintptr_t)&key;
     a.value = (uintptr_t)&value;
     if (bpf_call(BPF_MAP_UPDATE_ELEM, &a)) {
-        perror("blocked_ports_map update");
+        perror("mmapable ARRAY update");
         goto out;
     }
     if (mapped[key] != value) {
-        fprintf(stderr, "blocked_ports_map BPF update not visible in mmap\n");
+        fprintf(stderr, "mmapable ARRAY update not visible in userspace\n");
         goto out;
     }
 
@@ -174,14 +232,19 @@ static int test_blocked_ports_array(void)
      * This catches the historical bug where mmap ignored vm_pgoff.
      */
     if (mmap_size > page_size) {
+        size_t page_entries = page_size / sizeof(*mapped);
+        uint64_t offset_marker = 0xfedcba9876543210ULL;
+
+        mapped[page_entries] = offset_marker;
         mapped_page = mmap(NULL, page_size, PROT_READ, MAP_SHARED, fd,
                            (off_t)page_size);
         if (mapped_page == MAP_FAILED) {
-            perror("blocked_ports_map partial mmap");
+            perror("mmapable ARRAY partial mmap");
             goto out;
         }
-        if (mapped_page[0] != mapped[page_size / sizeof(*mapped)]) {
-            fprintf(stderr, "blocked_ports_map partial mmap offset mismatch\n");
+        if (mapped_page[0] != offset_marker ||
+            mapped_page[0] != mapped[page_entries]) {
+            fprintf(stderr, "mmapable ARRAY partial mmap offset mismatch\n");
             goto out;
         }
         munmap(mapped_page, page_size);
@@ -195,15 +258,15 @@ static int test_blocked_ports_array(void)
     if (out_of_range != MAP_FAILED) {
         munmap(out_of_range, page_size);
         out_of_range = MAP_FAILED;
-        fprintf(stderr, "blocked_ports_map accepted an out-of-range mmap\n");
+        fprintf(stderr, "mmapable ARRAY accepted an out-of-range mmap\n");
         goto out;
     }
     if (errno != EINVAL) {
-        perror("blocked_ports_map out-of-range mmap");
+        perror("mmapable ARRAY out-of-range mmap");
         goto out;
     }
 
-    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024, MMAPABLE, bidirectional visibility and offset bounds\n");
+    puts("PASS BPF_F_MMAPABLE ARRAY: bidirectional visibility, page offsets and bounds");
     rc = 0;
 out:
     if (mapped_page != MAP_FAILED)
@@ -500,6 +563,7 @@ int main(void)
                    "BPF header mode ABI mismatch");
     return test(BPF_MAP_TYPE_HASH) | test(BPF_MAP_TYPE_LRU_HASH) |
            test_blocked_ports_array() |
+           test_mmapable_array() |
            test_btf_func_linkage_and_array() |
            test_kprobe_probe_read_helper(BPF_FUNC_probe_read_user) |
            test_kprobe_probe_read_helper(BPF_FUNC_probe_read_kernel) |
