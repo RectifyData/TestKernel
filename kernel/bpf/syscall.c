@@ -1787,12 +1787,26 @@ static int bpf_prog_load(union bpf_attr *attr, union bpf_attr __user *uattr)
 	is_gpl = license_is_gpl_compatible(license);
 
 	if (attr->insn_cnt == 0 ||
-	    attr->insn_cnt > (capable(CAP_SYS_ADMIN) ? BPF_COMPLEXITY_LIMIT_INSNS : BPF_MAXINSNS))
+	    attr->insn_cnt > (perfmon_capable() ? BPF_COMPLEXITY_LIMIT_INSNS : BPF_MAXINSNS))
 		return -E2BIG;
-	if (type != BPF_PROG_TYPE_SOCKET_FILTER &&
-	    type != BPF_PROG_TYPE_CGROUP_SKB &&
-	    !capable(CAP_SYS_ADMIN))
+
+	/*
+	 * Tracing programs inspect kernel/user execution state. Android's
+	 * UprobeStats service is granted CAP_PERFMON for this purpose; keep
+	 * network and other privileged program classes behind CAP_SYS_ADMIN.
+	 */
+	if (type == BPF_PROG_TYPE_KPROBE ||
+	    type == BPF_PROG_TYPE_TRACEPOINT ||
+	    type == BPF_PROG_TYPE_PERF_EVENT ||
+	    type == BPF_PROG_TYPE_RAW_TRACEPOINT ||
+	    type == BPF_PROG_TYPE_RAW_TRACEPOINT_WRITABLE) {
+		if (!perfmon_capable())
+			return -EPERM;
+	} else if (type != BPF_PROG_TYPE_SOCKET_FILTER &&
+		   type != BPF_PROG_TYPE_CGROUP_SKB &&
+		   !capable(CAP_SYS_ADMIN)) {
 		return -EPERM;
+	}
 
 	bpf_prog_load_fixup_attach_type(attr);
 	if (bpf_prog_load_check_attach_type(type, attr->expected_attach_type))
