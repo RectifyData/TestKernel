@@ -159,6 +159,9 @@ jobs:
           mkdir artifacts
           cp out/arch/arm64/boot/{Image,Image.gz,Image.gz-dtb} artifacts/
           cp out/.config artifacts/kernel.config
+          # Never publish the diagnostic UTS release spoof as a normal GSI build.
+          grep -Fxq '# CONFIG_A20S_ANDROID_510_UTS_COMPAT is not set' artifacts/kernel.config
+          grep -Fxq '# CONFIG_A20S_ANDROID_61_UTS_COMPAT is not set' artifacts/kernel.config
           cp out/ksu-version.txt artifacts/ksu-version.txt
           cp scripts/a20s/zram-writeback.sh scripts/a20s/ZRAM-WRITEBACK.md scripts/a20s/MOPS-EMU.md scripts/a20s/BUILD-VALIDATION.md artifacts/
           # Reject a release that would cause enforcing Android init to abort.
