@@ -841,6 +841,12 @@ BPF_CALL_4(bpf_sk_storage_get, struct bpf_map *, map, struct sock *, sk,
 {
 	struct bpf_sk_storage_data *sdata;
 
+	/* skb->sk is a sock_common pointer and may refer to a request or
+	 * timewait socket.  Storage is only valid for full struct sock.
+	 */
+	if (!sk_fullsock(sk))
+		return (unsigned long)NULL;
+
 	if (flags > BPF_SK_STORAGE_GET_F_CREATE)
 		return (unsigned long)NULL;
 
@@ -869,6 +875,10 @@ BPF_CALL_4(bpf_sk_storage_get, struct bpf_map *, map, struct sock *, sk,
 
 BPF_CALL_2(bpf_sk_storage_delete, struct bpf_map *, map, struct sock *, sk)
 {
+	/* Do not interpret request/timewait sock_common objects as struct sock. */
+	if (!sk_fullsock(sk))
+		return -ENOENT;
+
 	if (atomic_inc_not_zero(&sk->sk_refcnt)) {
 		int err;
 
@@ -896,7 +906,7 @@ const struct bpf_func_proto bpf_sk_storage_get_proto = {
 	.gpl_only	= false,
 	.ret_type	= RET_PTR_TO_MAP_VALUE_OR_NULL,
 	.arg1_type	= ARG_CONST_MAP_PTR,
-	.arg2_type	= ARG_PTR_TO_SOCKET,
+	.arg2_type	= ARG_PTR_TO_SOCK_COMMON,
 	.arg3_type	= ARG_PTR_TO_MAP_VALUE_OR_NULL,
 	.arg4_type	= ARG_ANYTHING,
 };
