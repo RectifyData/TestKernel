@@ -23,17 +23,17 @@ def fail(message):
 for relative, (proto, callback, hook) in EXPECTED.items():
     source = (ROOT / relative).read_text(encoding="utf-8")
     match = re.search(
-        rf"struct proto\\s+{re.escape(proto)}\\s*=\\s*\\{{(.*?)\\n\\}};",
+        rf"struct proto\s+{re.escape(proto)}\s*=\s*\{{(.*?)\n\}};",
         source,
         re.S,
     )
     if not match:
         fail(f"{relative}: cannot locate struct proto {proto}")
     initializer = match.group(1)
-    if not re.search(rf"\\.pre_connect\\s*=\\s*{re.escape(callback)}\\s*,", initializer):
+    if not re.search(rf"\.pre_connect\s*=\s*{re.escape(callback)}\s*,", initializer):
         fail(f"{relative}: {proto} does not register {callback}")
     if not re.search(
-        rf"static int {re.escape(callback)}\\s*\\([^{{]+?\\)\\s*\\{{.*?{re.escape(hook)}",
+        rf"static int {re.escape(callback)}\s*\([^{{]+?\)\s*\{{.*?{re.escape(hook)}",
         source,
         re.S,
     ):
