@@ -8,7 +8,7 @@ Build with `bash build_kernel.sh` after providing Samsung-compatible toolchains 
 
 - Android 15: existing device-specific watchdog fix retained; GSI-side policy compatibility required.
 - Android 16: community reports a TrebleDroid build running on A207M/DS with a modified kernel and compatible policy; modern BPF userspace may require legacy adaptations.
-- Android 17: experimental only; no boot verification. Modern BPF APIs, vendor HALs, VINTF, SELinux, and EROFS images can still be blockers. This tree does not contain an EROFS driver; use compatible ext4 images.
+- Android 17: experimental only; no complete boot verification. Modern BPF APIs, vendor HALs, VINTF, SELinux, fstab, and vendor-ramdisk compatibility can still be blockers. The GSI profile enables the in-tree EROFS driver, but image compatibility and runtime mounting still require device testing. See [the A20s boot-log review](a20s-boot-log-review.md) for the current ramoops findings.
 
 References: https://github.com/GalaxyA20s/android_kernel_samsung_a20s ; https://github.com/TrebleDroid/treble_experimentations/wiki/Samsung-Galaxy-A20s ; https://github.com/KernelSU-Next/KernelSU-Next/tree/v3.4.0-legacy
 
