@@ -17,7 +17,6 @@
 #define UPROBE_SWBP_INSN_SIZE	AARCH64_INSN_SIZE
 #define UPROBE_XOL_SLOT_BYTES	MAX_UINSN_BYTES
 
-
 struct arch_uprobe_task {
 	unsigned long saved_fault_code;
 };
