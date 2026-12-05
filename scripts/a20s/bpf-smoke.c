@@ -250,6 +250,54 @@ static int test_btf_func_linkage_and_array(void)
     return 0;
 }
 
+/*
+ * Kprobe tracing programs need all four split no-fault probe-read helpers.
+ * Loading validates helper dispatch and verifier argument contracts without
+ * attaching a probe or reading any live process/kernel address.
+ */
+static int test_kprobe_probe_read_helper(enum bpf_func_id helper)
+{
+    static const char license[] = "GPL";
+    char log[4096] = {0};
+    struct bpf_insn insns[] = {
+        { .code = BPF_ALU64 | BPF_MOV | BPF_X,
+          .dst_reg = BPF_REG_6, .src_reg = BPF_REG_1 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_X,
+          .dst_reg = BPF_REG_1, .src_reg = BPF_REG_10 },
+        { .code = BPF_ALU64 | BPF_ADD | BPF_K,
+          .dst_reg = BPF_REG_1, .imm = -8 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_K,
+          .dst_reg = BPF_REG_2, .imm = 8 },
+        { .code = BPF_LDX | BPF_MEM | BPF_DW,
+          .dst_reg = BPF_REG_3, .src_reg = BPF_REG_6, .off = 0 },
+        { .code = BPF_JMP | BPF_CALL, .imm = helper },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_K, .dst_reg = BPF_REG_0 },
+        { .code = BPF_JMP | BPF_EXIT },
+    };
+    union bpf_attr a = {0};
+    int fd;
+
+    a.prog_type = BPF_PROG_TYPE_KPROBE;
+    a.insn_cnt = sizeof(insns) / sizeof(insns[0]);
+    a.insns = (uintptr_t)insns;
+    a.license = (uintptr_t)license;
+    a.log_buf = (uintptr_t)log;
+    a.log_size = sizeof(log);
+    a.log_level = 1;
+
+    fd = bpf_call(BPF_PROG_LOAD, &a);
+    if (fd < 0) {
+        fprintf(stderr, "KPROBE helper %u failed to load: %s; verifier: %s\n",
+                (unsigned int)helper, strerror(errno), log);
+        return 1;
+    }
+
+    close(fd);
+    printf("PASS KPROBE helper %u is available to tracing programs\n",
+           (unsigned int)helper);
+    return 0;
+}
+
 /* Check verifier dispatch without installing traffic filters on the device. */
 static int test_relative_read(enum bpf_prog_type type, int expected)
 {
@@ -331,6 +379,10 @@ int main(void)
     return test(BPF_MAP_TYPE_HASH) | test(BPF_MAP_TYPE_LRU_HASH) |
            test_blocked_ports_array() |
            test_btf_func_linkage_and_array() |
+           test_kprobe_probe_read_helper(BPF_FUNC_probe_read_user) |
+           test_kprobe_probe_read_helper(BPF_FUNC_probe_read_kernel) |
+           test_kprobe_probe_read_helper(BPF_FUNC_probe_read_user_str) |
+           test_kprobe_probe_read_helper(BPF_FUNC_probe_read_kernel_str) |
            test_relative_read(BPF_PROG_TYPE_SOCKET_FILTER, 1) |
            test_relative_read(BPF_PROG_TYPE_CGROUP_SKB, 1) |
            test_relative_read(BPF_PROG_TYPE_SCHED_CLS, 1) |
