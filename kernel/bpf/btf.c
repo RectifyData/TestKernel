@@ -1254,8 +1254,13 @@ static s32 btf_int_check_meta(struct btf_verifier_env *env,
 		return -EINVAL;
 	}
 
-	if (btf_type_vlen(t)) {
-		btf_verifier_log_type(env, t, "vlen != 0");
+	/*
+	 * BTF_KIND_FUNC uses vlen to encode btf_func_linkage:
+	 * STATIC (0), GLOBAL (1), or EXTERN (2).  Reject only
+	 * out-of-range linkage values; nonzero is valid modern BTF.
+	 */
+	if (btf_type_vlen(t) > BTF_FUNC_EXTERN) {
+		btf_verifier_log_type(env, t, "Invalid linkage");
 		return -EINVAL;
 	}
 
