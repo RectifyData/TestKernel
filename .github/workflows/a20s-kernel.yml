@@ -270,11 +270,19 @@ jobs:
             printf 'Experimental rebuild of %s. Changelog comparison unavailable. Device boot compatibility is unverified.\n' "$GITHUB_SHA" > "$RUNNER_TEMP/a20s-changelog.md"
           fi
 
+          cat >> "$RUNNER_TEMP/a20s-changelog.md" <<'EOF'
+
+          ## Build status
+
+          This is an experimental kernel build. Physical-device boot and runtime hardware compatibility have not been verified.
+          EOF
+
           # Publish a normal GitHub Release. GitHub still associates a tag with
           # each release; the key distinction is that this is not marked prerelease.
           gh release create "$release_tag" artifacts/* \
             --target "$GITHUB_SHA" \
-            --title "A20s kernel ${GITHUB_SHA:0:8}" \
+            --title "A20s kernel (experimental) ${GITHUB_SHA:0:8}" \
+            --latest \
             --notes-file "$RUNNER_TEMP/a20s-changelog.md"
 
           # Verify the release was published as a regular, non-draft release
