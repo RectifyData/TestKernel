@@ -3658,8 +3658,13 @@ static int check_func_arg(struct bpf_verifier_env *env, u32 regno,
 			return err;
 	} else if (arg_type == ARG_PTR_TO_SOCK_COMMON) {
 		expected_type = PTR_TO_SOCK_COMMON;
-		/* Any sk pointer can be ARG_PTR_TO_SOCK_COMMON */
-		if (!type_is_sk_pointer(type))
+		/* Any socket pointer can be ARG_PTR_TO_SOCK_COMMON, except
+		 * XDP sockets: socket-storage helpers operate on struct sock.
+		 */
+		if (!type_is_sk_pointer(type) ||
+		    (type == PTR_TO_XDP_SOCK &&
+		     (meta->func_id == BPF_FUNC_sk_storage_get ||
+		      meta->func_id == BPF_FUNC_sk_storage_delete)))
 			goto err_type;
 		if (reg->ref_obj_id) {
 			if (meta->ref_obj_id) {
