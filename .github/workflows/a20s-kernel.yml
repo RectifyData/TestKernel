@@ -43,6 +43,7 @@ on:
       - 'scripts/a20s/modern-abi-smoke.c'
       - 'build_kernel.sh'
       - 'init/Kconfig'
+      - 'scripts/a20s/check-cg-skb-socket-lookup.py'
       - 'scripts/a20s/bpf-smoke.c'
       - 'arch/arm64/configs/a20s_eur_open_defconfig'
       - 'arch/arm64/configs/a20s_gsi.config'
@@ -119,6 +120,9 @@ jobs:
       - name: Verify cgroup BPF connect callback wiring
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-cgroup-preconnect.py
+      - name: Verify cgroup skb socket lookup helper dispatch
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        run: python3 scripts/a20s/check-cg-skb-socket-lookup.py
       - name: Verify Android Tethering socket-storage verifier compatibility
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-sk-storage-verifier.py
