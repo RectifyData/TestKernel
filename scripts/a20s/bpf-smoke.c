@@ -91,6 +91,8 @@ static int test_blocked_ports_array(void)
     uint64_t value = 0x8000000000000001ULL;
     uint64_t result = 0;
     uint64_t *mapped = MAP_FAILED;
+    uint64_t *mapped_page = MAP_FAILED;
+    void *out_of_range = MAP_FAILED;
     size_t page_size = (size_t)sysconf(_SC_PAGESIZE);
     size_t map_size = 1024 * sizeof(uint64_t);
     size_t mmap_size;
@@ -167,7 +169,41 @@ static int test_blocked_ports_array(void)
         goto out;
     }
 
-    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024, MMAPABLE, bidirectional visibility\n");
+    /*
+     * A non-zero mmap file offset must select the corresponding value page.
+     * This catches the historical bug where mmap ignored vm_pgoff.
+     */
+    if (mmap_size > page_size) {
+        mapped_page = mmap(NULL, page_size, PROT_READ, MAP_SHARED, fd,
+                           (off_t)page_size);
+        if (mapped_page == MAP_FAILED) {
+            perror("blocked_ports_map partial mmap");
+            goto out;
+        }
+        if (mapped_page[0] != mapped[page_size / sizeof(*mapped)]) {
+            fprintf(stderr, "blocked_ports_map partial mmap offset mismatch\n");
+            goto out;
+        }
+        munmap(mapped_page, page_size);
+        mapped_page = MAP_FAILED;
+    }
+
+    /* Mapping one page beyond the value area must fail cleanly. */
+    errno = 0;
+    out_of_range = mmap(NULL, page_size, PROT_READ | PROT_WRITE,
+                        MAP_SHARED, fd, (off_t)mmap_size);
+    if (out_of_range != MAP_FAILED) {
+        munmap(out_of_range, page_size);
+        out_of_range = MAP_FAILED;
+        fprintf(stderr, "blocked_ports_map accepted an out-of-range mmap\n");
+        goto out;
+    }
+    if (errno != EINVAL) {
+        perror("blocked_ports_map out-of-range mmap");
+        goto out;
+    }
+
+    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024, MMAPABLE, bidirectional visibility and offset bounds\n");
     rc = 0;
 out:
     if (mapped != MAP_FAILED)
