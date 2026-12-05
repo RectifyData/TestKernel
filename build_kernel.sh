@@ -92,6 +92,11 @@ for symbol in SECURITY_DEFEX UH UH_RKP UH_LKMAUTH RKP RKP_CFP RKP_KDP SECURITY_D
   fi
 done
 grep -Fxq 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"' "$out/.config"
+# Android 17 NetBpfLoad writes this sysctl before loading tethering programs.
+grep -Fq '.procname	= "bpf_jit_kallsyms"' "$root/net/core/sysctl_net_core.c" || {
+  echo "Missing /proc/sys/net/core/bpf_jit_kallsyms implementation" >&2
+  exit 1
+}
 python3 scripts/a20s/kernel-capabilities.py "$out/.config" "$out/kernel-capabilities.json"
 if (( check_only )); then
   echo "Verified A20s kernel configuration: $out/.config"
