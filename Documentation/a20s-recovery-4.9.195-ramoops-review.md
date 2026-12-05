@@ -32,6 +32,31 @@ guarded in `drivers/input/misc/qpnp-power-on.c`: creation is serialized with
 a mutex and only occurs while the singleton device pointer is empty. The
 older 4.9.195 log predates that branch implementation.
 
+## Dynamic char-major exhaustion (fixed)
+
+The capture contains ten warnings of the form
+`CHRDEV "tzic" major number 233 goes below the dynamic allocation range`
+(`tzic`, `icnss`, `esbmon`, `ttyGS`, `rmnet_cprl`, `fpsensor`, `jpeg0`, `b4`
+and `sensors`).  They are not device failures, but they show that the legacy
+4.9 allocator ran out of dynamically assigned char majors: the only free
+segment was 254..234, so after 21 drivers registered with major 0 the
+allocator continued at 233, 232, ... 224 and warned on every allocation.
+
+`fs/char_dev.c` now uses the modern two-segment allocator.  When 254..234 are
+exhausted it continues at 511..384 instead of walking below the legacy
+segment, and it fails cleanly with `-EBUSY` once both segments are full.  The
+range definitions live in `include/linux/fs.h` (`CHRDEV_MAJOR_MAX`,
+`CHRDEV_MAJOR_DYN_END`, `CHRDEV_MAJOR_DYN_EXT_START`,
+`CHRDEV_MAJOR_DYN_EXT_END`).  `scripts/a20s/check-chrdev-majors.py` verifies
+both the source wiring and the allocation order.
+
+Static majors are unaffected: `register_chrdev()`/`register_chrdev_region()`
+with an explicit major keeps working exactly as before, and a dynamic
+allocation avoids any major that is already registered.  As in upstream, a
+static major registered in 384..511 after that segment has been handed out
+will fail with `-EBUSY`, so drivers on this board should keep using either
+major 0 or the legacy static ranges.
+
 ## Warnings not changed without matching hardware evidence
 
 - Missing `vbif_nrt_phys` and `dsi_phy_regulator` resources are optional
@@ -53,10 +78,13 @@ older 4.9.195 log predates that branch implementation.
 - The `adv_vreg` GPIO request failure and denied SPMI write require the
   actual board GPIO/PMIC mapping and a matching hardware revision. The GPIO
   or PMIC access must not be guessed or forced.
-- The `fsync_enabled`, `dcam_cal`, and Samsung touch-gesture allocation
-  paths shown in this older image are not present as matching source
-  implementations in the current 4.9.227 branch. They cannot be repaired
-  safely by inventing replacement sysfs nodes or allocating dummy devices.
+- `dcam_cal` is present in the current branch and is already read-only
+  (`drivers/media/platform/msm/camera_v2/sensor/msm_sensor_driver.c`), so the
+  writable-without-store warning cannot occur there. The `fsync_enabled`
+  module parameter and the Samsung touch-gesture allocation path shown in
+  this older image have no matching source implementation in the current
+  4.9.227 branch; they cannot be repaired safely by inventing replacement
+  sysfs nodes or allocating dummy devices.
 
 ## Validation boundary
 
