@@ -2,88 +2,72 @@
 
 ## Scope and identity
 
-The supplied capture identifies a Samsung SM-A207M recovery image running
-Linux 4.9.195-perf+ on Qualcomm SDM450 / PMI632. It identifies board ID
-S86119BA1, hardware revision MP1.0, and panel
-`qcom,mdss_dsi_ili9881h_hlt_hdp_video`. It is a recovery-kernel capture,
-not a runtime log from the current 4.9.227 `a20s-modern-backports` build.
+The authoritative capture is `/home/ubuntu/upload/console-ramoops-0`. It identifies a Samsung SM-A207M recovery image running Linux
+`4.9.195-perf+`, built on May 1, 2021, on Qualcomm SDM450 / PMI632. It identifies board ID
+`S86119BA1`, hardware revision `MP1.0`, and the active panel
+`qcom,mdss_dsi_ili9881h_hlt_hdp_video`.
 
-The capture ends during early boot. It contains no conclusive kernel panic,
-fatal exception, Oops, or kernel stack dump. It therefore does not prove a
-kernel panic or establish the result of a complete Android boot.
+The discarded `logs.zip` is not used for any conclusion in this review. In
+particular, this document does not treat its later 4.9.227/recovery-userspace
+material as a follow-up capture or as evidence about this branch.
 
-## Follow-up capture (4.9.227 recovery image)
+The ramoops file ends after early kernel initialization with `No errors
+detected`. It contains warnings and nonfatal probe failures, but no kernel
+panic, fatal exception, Oops, watchdog crash, or conclusive boot-failure
+backtrace. It does not prove that a complete Android boot succeeded or failed.
 
-The follow-up archive contains `kernel.txt`, `last_kmsg.txt`, `logcat.txt`,
-`recovery.log`, and a console ramoops capture. Its kernel identifies itself as
-`4.9.227-perf+`; the boot command line and TWRP properties contain
-`androidboot.boot_recovery=1`. The device reaches TWRP and remains alive for
-about 3897 seconds. Recovery then requests `sys.powerctl='reboot,'`, init
-performs an orderly shutdown, and the PMIC reports `PS_HOLD (MSM controlled
-shutdown)`. There is no panic, Oops, watchdog bite, or kernel call trace.
+## Authoritative findings
 
-This is therefore a recovery/userspace-initiated reboot, not evidence that a
-kernel restart path failed. The archive also contains expected recovery-image
-compatibility errors (for example, recovery fstab/property parsing and
-missing firmware files) and non-fatal platform probe errors. They do not
-justify changing the kernel's device tree, TrustZone memory permissions, or
-vendor firmware without a normal-boot capture.
+### Duplicate `sec_powerkey` sysfs device
 
-## Source fix applied to 4.9.227
+The secondary PMIC probe attempts to create the already-existing
+`/devices/virtual/sec/sec_powerkey` device. The kernel reports
+`kobject_add_internal failed ... -EEXIST` and `sec_device_create() Failed ...
+-17`, followed by a sysfs warning and call trace through the power-key probe.
+This is a duplicate singleton registration warning, not a kernel panic.
 
-The FocalTech FT8006P SPI driver searched the kernel command line for
-`ft8006p_` and returned `-ENOMEM` when that token was absent or named a
-different panel. This is not an allocation failure. In this capture, the
-active panel is the ILITEK 9881 HLT panel, and the ILITEK driver subsequently
-identifies its controller.
+The active branch addresses this path in
+`drivers/input/misc/qpnp-power-on.c`: creation is serialized and is now gated
+by `sys_reset_dev == pon`, so only the owning PON device may create the
+singleton. The ownership tightening was committed as `1ed1b0d19`.
 
-The 4.9.227 branch now returns `-ENODEV` for both FocalTech panel-filter
-mismatches and logs a safe placeholder when the command-line token is absent.
-This prevents a non-matching FocalTech driver from being reported as an
-out-of-memory failure. A CI regression check covers both mismatch paths.
+### Writable `dcam_cal` attribute without a store callback
 
-## Findings already handled by the 4.9.227 branch
+The capture reports `Attribute dcam_cal: write permission without 'store'` and
+warns in `device_create_file()`, with a call trace through
+`samsung_dcam_cal_node_create()`. This is a sysfs attribute-definition bug in
+the captured kernel, not a fatal camera initialization exception.
 
-The duplicate global `sec_powerkey` device seen in the older log is already
-guarded in `drivers/input/misc/qpnp-power-on.c`: creation is serialized with
-a mutex and only occurs while the singleton device pointer is empty. The
-older 4.9.195 log predates that branch implementation. The follow-up capture
-still reports the duplicate during an image built outside the current source
-state, so the branch now additionally gates creation on
-`sys_reset_dev == pon`, making ownership explicit rather than relying only on
-the singleton pointer. This is a warning cleanup and does not explain the
-recovery-requested reboot.
+The active branch makes `dcam_cal` read-only (`0444`) and supplies no write
+callback in `drivers/media/platform/msm/camera_v2/sensor/msm_sensor_driver.c`.
+The fix is recorded in commit `3f097d8d2`.
 
-## Dynamic char-major exhaustion (fixed)
+### Dynamic character-major exhaustion
 
-The capture contains ten warnings of the form
-`CHRDEV "tzic" major number 233 goes below the dynamic allocation range`
-(`tzic`, `icnss`, `esbmon`, `ttyGS`, `rmnet_cprl`, `fpsensor`, `jpeg0`, `b4`
-and `sensors`).  They are not device failures, but they show that the legacy
-4.9 allocator ran out of dynamically assigned char majors: the only free
-segment was 254..234, so after 21 drivers registered with major 0 the
-allocator continued at 233, 232, ... 224 and warned on every allocation.
+The capture reports dynamic majors descending from 233 through 224, including
+messages such as `CHRDEV "tzic" major number 233 goes below the dynamic
+allocation range`. The legacy 4.9 allocator exhausted the 254..234 segment and
+continued below it. These warnings show allocator exhaustion; they are not,
+by themselves, evidence that any listed device failed to register.
 
-`fs/char_dev.c` now uses the modern two-segment allocator.  When 254..234 are
-exhausted it continues at 511..384 instead of walking below the legacy
-segment, and it fails cleanly with `-EBUSY` once both segments are full.  The
-range definitions live in `include/linux/fs.h` (`CHRDEV_MAJOR_MAX`,
-`CHRDEV_MAJOR_DYN_END`, `CHRDEV_MAJOR_DYN_EXT_START`,
-`CHRDEV_MAJOR_DYN_EXT_END`).  `scripts/a20s/check-chrdev-majors.py` verifies
-both the source wiring and the allocation order.
+The active branch uses a two-segment dynamic allocator: after 254..234 is
+exhausted it allocates from 511..384, then returns `-EBUSY` when both segments
+are full. The range definitions are in `include/linux/fs.h`; the allocator
+change is `de2d8abe4`, and the regression checks are `c61f2921f`.
 
-Static majors are unaffected: `register_chrdev()`/`register_chrdev_region()`
-with an explicit major keeps working exactly as before, and a dynamic
-allocation avoids any major that is already registered.  As in upstream, a
-static major registered in 384..511 after that segment has been handed out
-will fail with `-EBUSY`, so drivers on this board should keep using either
-major 0 or the legacy static ranges.
+### FocalTech probe mismatch
+
+The capture also records a FocalTech probe failure with `-12` while the kernel
+command line identifies the active panel as ILITEK 9881 HLT. This is consistent
+with a non-active touchscreen driver probing on a device whose active panel is
+ILITEK. The error is misleadingly reported as an allocation failure, but this
+capture alone does not establish a touchscreen boot blocker. No new device-tree,
+firmware, or panel change is justified solely by this message.
 
 ## Warnings not changed without matching hardware evidence
 
 - Missing `vbif_nrt_phys` and `dsi_phy_regulator` resources are optional
-  mapping paths in the current MDSS drivers. The driver logs and continues
-  when those optional resources are absent. Adding made-up register ranges
+  mapping paths in the inspected MDSS drivers. Adding made-up register ranges
   would be unsafe.
 - Missing DSI timing-switch, idle, low-power, and post-panel-on command
   properties are not sufficient evidence of a broken panel. Those commands
@@ -97,21 +81,23 @@ major 0 or the legacy static ranges.
 - SCM / hypervisor memory-assignment failures must be reconciled with the
   matching TrustZone firmware and memory-sharing policy. The kernel must not
   bypass those permission checks or make protected memory broadly accessible.
-- The `adv_vreg` GPIO request failure and denied SPMI write require the
-  actual board GPIO/PMIC mapping and a matching hardware revision. The GPIO
-  or PMIC access must not be guessed or forced.
-- `dcam_cal` is present in the current branch and is already read-only
-  (`drivers/media/platform/msm/camera_v2/sensor/msm_sensor_driver.c`), so the
-  writable-without-store warning cannot occur there. The `fsync_enabled`
-  module parameter and the Samsung touch-gesture allocation path shown in
-  this older image have no matching source implementation in the current
-  4.9.227 branch; they cannot be repaired safely by inventing replacement
-  sysfs nodes or allocating dummy devices.
+- The `adv_vreg` GPIO request failure and denied SPMI write require the actual
+  board GPIO/PMIC mapping and matching hardware revision. The GPIO or PMIC
+  access must not be guessed or forced.
+- The touchscreen, camera, and gesture-allocation messages do not identify a
+  fatal exception in this capture. They require a matching board configuration
+  and a newer, complete boot log before further source changes are warranted.
 
 ## Validation boundary
 
-The FocalTech change is covered by a source-level regression check and the
-branch's GitHub Actions build workflow. A successful compile does not prove
-that the 4.9.195 recovery image or a complete Android system boots. The
-unresolved items above require the original 4.9.195 kernel source and, where
-noted, the exact A207M board DT/vendor firmware and a complete boot capture.
+The local allocator regression check passes, the focused power-key ownership
+assertion passes, and `git diff --check` passes. A full kernel object build was
+not run because this checkout has no root `.config`. The GitHub Actions run
+that was previously started for `1ed1b0d19` is not currently queryable through
+the repository endpoint, so no CI result is asserted here.
+
+The patches address the concrete source issues visible in this old
+4.9.195 capture, but a successful compile or clean ramoops continuation cannot
+prove that the patched kernel boots on hardware. Hardware boot success requires
+flashing the resulting image and collecting a complete normal-boot or failure
+capture from the same device and configuration.
