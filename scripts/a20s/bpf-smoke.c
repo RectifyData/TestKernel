@@ -97,7 +97,7 @@ static int test_blocked_ports_array(void)
     int fd, rc = 1;
 
     if (!page_size || (page_size & (page_size - 1))) {
-        fprintf(stderr, "invalid system page size\\n");
+        fprintf(stderr, "invalid system page size\n");
         return 1;
     }
     mmap_size = (map_size + page_size - 1) & ~(page_size - 1);
@@ -130,8 +130,8 @@ static int test_blocked_ports_array(void)
         info.max_entries != 1024 ||
         !(info.map_flags & BPF_F_MMAPABLE) ||
         memcmp(info.name, "blocked_ports_m", BPF_OBJ_NAME_LEN - 1) ||
-        info.name[BPF_OBJ_NAME_LEN - 1] != '\\0') {
-        fprintf(stderr, "blocked_ports_map metadata or mmap flag mismatch\\n");
+        info.name[BPF_OBJ_NAME_LEN - 1] != '\0') {
+        fprintf(stderr, "blocked_ports_map metadata or mmap flag mismatch\n");
         goto out;
     }
 
@@ -148,7 +148,7 @@ static int test_blocked_ports_array(void)
     a.key = (uintptr_t)&key;
     a.value = (uintptr_t)&result;
     if (bpf_call(BPF_MAP_LOOKUP_ELEM, &a) || result != value) {
-        fprintf(stderr, "blocked_ports_map mmap write not visible to BPF lookup\\n");
+        fprintf(stderr, "blocked_ports_map mmap write not visible to BPF lookup\n");
         goto out;
     }
 
@@ -163,11 +163,11 @@ static int test_blocked_ports_array(void)
         goto out;
     }
     if (mapped[key] != value) {
-        fprintf(stderr, "blocked_ports_map BPF update not visible in mmap\\n");
+        fprintf(stderr, "blocked_ports_map BPF update not visible in mmap\n");
         goto out;
     }
 
-    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024, MMAPABLE, bidirectional visibility\\n");
+    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024, MMAPABLE, bidirectional visibility\n");
     rc = 0;
 out:
     if (mapped != MAP_FAILED)
