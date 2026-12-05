@@ -22,6 +22,7 @@ on:
       - 'net/netfilter/xt_bpf.c'
       - 'include/uapi/linux/bpf.h'
       - 'init/version.c'
+      - 'init/**'
       - 'include/linux/bpf*.h'
       - 'kernel/cgroup.c'
       - 'kernel/sys.c'
@@ -119,6 +120,9 @@ jobs:
       - name: Verify FocalTech panel mismatch is not reported as OOM
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-focaltech-probe.py
+      - name: Verify skip_initramfs console bootstrap
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        run: python3 scripts/a20s/check-console-setup.py
       - name: Compile kernel
         env:
           HOSTCFLAGS: -fcommon
@@ -156,6 +160,8 @@ jobs:
             grep -Fxq "$setting" artifacts/kernel.config
           done
           grep -Fxq CONFIG_SECURITY_SELINUX=y artifacts/kernel.config
+          grep -Fxq CONFIG_DEVTMPFS=y artifacts/kernel.config
+          grep -Fxq CONFIG_DEVTMPFS_MOUNT=y artifacts/kernel.config
           grep -Fxq CONFIG_SECURITY_SELINUX_DEVELOP=y artifacts/kernel.config
           grep -Fxq '# CONFIG_SECURITY_SELINUX_GSI_PERMISSIVE is not set' artifacts/kernel.config
           grep -Fxq CONFIG_ARM64_LEGACY_ISA_EMULATION=y artifacts/kernel.config
