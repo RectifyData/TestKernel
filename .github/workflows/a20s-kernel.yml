@@ -13,6 +13,7 @@ on:
       - 'arch/arm64/kernel/traps.c'
       - 'scripts/a20s/isa-smoke.S'
       - 'scripts/a20s/check-focaltech-probe.py'
+      - 'scripts/a20s/check-chrdev-majors.py'
       - 'scripts/a20s/ISA-TRANSLATION.md'
       - 'fs/verity/**'
       - 'fs/f2fs/**'
@@ -120,6 +121,9 @@ jobs:
       - name: Verify FocalTech panel mismatch is not reported as OOM
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-focaltech-probe.py
+      - name: Verify dynamic char majors never fall below the legacy range
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        run: python3 scripts/a20s/check-chrdev-majors.py
       - name: Verify skip_initramfs console bootstrap
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-console-setup.py
