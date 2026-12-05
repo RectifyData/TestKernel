@@ -647,7 +647,7 @@ static int map_check_btf(struct bpf_map *map, const struct btf *btf,
 	return ret;
 }
 
-#define BPF_MAP_CREATE_LAST_FIELD btf_vmlinux_value_type_id
+#define BPF_MAP_CREATE_LAST_FIELD map_extra
 /* called via syscall */
 static int map_create(union bpf_attr *attr)
 {
@@ -668,7 +668,7 @@ static int map_create(union bpf_attr *attr)
 	 * the complete map-create request, but do not silently accept a
 	 * feature this kernel cannot provide.
 	 */
-	if (attr->btf_vmlinux_value_type_id)
+	if (attr->btf_vmlinux_value_type_id || attr->map_extra)
 		return -EOPNOTSUPP;
 
 	f_flags = bpf_get_file_flag(attr->map_flags);
