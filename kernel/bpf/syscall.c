@@ -575,19 +575,24 @@ int bpf_get_file_flag(int flags)
 static int bpf_obj_name_cpy(char *dst, const char *src)
 {
 	const char *end = src + BPF_OBJ_NAME_LEN;
+	char *dst_end = dst + BPF_OBJ_NAME_LEN - 1;
 
 	memset(dst, 0, BPF_OBJ_NAME_LEN);
-	/* Copy all isalnum(), '_' and '.' chars. */
+	/*
+	 * map_name is a fixed-size UAPI field. Android BPF objects can
+	 * contain ELF map symbols longer than BPF_OBJ_NAME_LEN - 1, such
+	 * as "blocked_ports_map". Validate the entire field, but keep a
+	 * NUL-terminated prefix in the kernel's fixed-size name storage.
+	 */
 	while (src < end && *src) {
 		if (!isalnum(*src) &&
-		    *src != '_' && *src != '.')
+		    *src != '_' &&
+		    *src != '.')
 			return -EINVAL;
-		*dst++ = *src++;
+		if (dst < dst_end)
+			*dst++ = *src;
+		src++;
 	}
-
-	/* No '\0' found in BPF_OBJ_NAME_LEN number of bytes */
-	if (src == end)
-		return -EINVAL;
 
 	return 0;
 }

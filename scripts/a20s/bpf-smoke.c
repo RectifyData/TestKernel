@@ -94,7 +94,8 @@ static int test_blocked_ports_array(void)
     a.key_size = sizeof(key);
     a.value_size = sizeof(value);
     a.max_entries = 1024;
-    memcpy(a.map_name, "blocked_ports_m", sizeof("blocked_ports_m"));
+    /* Android passes the 16-byte UAPI field without a NUL for this name. */
+    memcpy(a.map_name, "blocked_ports_map", sizeof(a.map_name));
 
     fd = bpf_call(BPF_MAP_CREATE, &a);
     if (fd < 0) {
