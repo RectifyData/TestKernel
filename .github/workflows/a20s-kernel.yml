@@ -113,8 +113,7 @@ jobs:
         run: bash scripts/a20s/test-mops-emu.sh
       - name: Test standalone A20s boot-image builder
         run: python3 scripts/a20s/test-boot-image.py
-      - name: Check BPF smoke test source
-        continue-on-error: true
+      - name: Compile blocked_ports_map runtime smoke test
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: cc -Wall -Wextra -Werror -fsyntax-only scripts/a20s/bpf-smoke.c
       - name: Verify cgroup BPF connect callback wiring
@@ -184,6 +183,7 @@ jobs:
           grep -E '[[:space:]]isa_emu_handler$' "$RUNNER_TEMP/isa-symbols.txt" > artifacts/isa-verification.txt
           printf '%s\n' 'Scalar LSE/RCpc translator linked; smoke executable assembled, runtime untested.' >> artifacts/isa-verification.txt
           cp scripts/a20s/ISA-TRANSLATION.md artifacts/
+          cp scripts/a20s/bpf-smoke.c artifacts/
           grep -Fxq CONFIG_ARM64_MOPS_EMULATION=y artifacts/kernel.config
           grep -Fxq '# CONFIG_ARM64_SVE_EMULATION is not set' artifacts/kernel.config
           sh -n artifacts/zram-writeback.sh
@@ -263,8 +263,6 @@ jobs:
           done
           printf '%s\n' 'EROFS and LRU code linked; cpuset enabled. Required BPF networking config and helper symbols checked. BPF runtime untested. fs-verity not enabled.' > artifacts/backport-verification.txt
           cp scripts/a20s/{BACKPORTS,CGROUP-BACKPORT,FSVERITY-BACKPORT,BPF-FREEZE,MANUAL-BUILD}.md artifacts/
-          cc -Wall -Wextra -Werror -fsyntax-only scripts/a20s/bpf-smoke.c
-          cp scripts/a20s/bpf-smoke.c artifacts/
       - name: Generate standalone Samsung A20s boot.img
         run: |
           python3 scripts/a20s/make-boot-image.py artifacts/Image.gz-dtb artifacts/A20s-KSU-3.4.0-boot.img --info artifacts/boot-image-info.json
