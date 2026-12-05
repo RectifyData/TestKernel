@@ -10,6 +10,10 @@
 
 #include <linux/module.h>
 #include <linux/sched.h>
+#include <linux/errno.h>
+#include <linux/kdev_t.h>
+#include <linux/stat.h>
+#include <linux/syscalls.h>
 #include <linux/ctype.h>
 #include <linux/fd.h>
 #include <linux/tty.h>
