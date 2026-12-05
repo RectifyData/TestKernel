@@ -19,6 +19,12 @@ defconfig = Path("arch/arm64/configs/a20s_eur_open_defconfig").read_text(
 gsi_config = Path("arch/arm64/configs/a20s_gsi.config").read_text(
     encoding="utf-8"
 )
+overlay = Path(
+    "arch/arm64/boot/dts/qcom/sdm450-pmi632-mtp-s3-S86117AA1.dts"
+).read_text(encoding="utf-8")
+base_dts = Path("arch/arm64/boot/dts/qcom/sdm450-pmi632.dts").read_text(
+    encoding="utf-8"
+)
 
 require(
     'if (do_skip_initramfs)' in initramfs
@@ -49,8 +55,23 @@ require(
     "mounted root console uses character device major 5, minor 1",
 )
 
+uart_fragment_start = overlay.find("fragment@1 {")
+uart_fragment_end = overlay.find("fragment@2 {", uart_fragment_start)
+uart_fragment = overlay[uart_fragment_start:uart_fragment_end]
+require(
+    'blsp1_uart0 = "/soc/serial@78af000";' in base_dts
+    and 'blsp1_uart0 = "/fragment@1:target:0";' in overlay
+    and 'status = "ok";' in uart_fragment,
+    "active board overlay enables the UARTDM0 node used by bootargs",
+)
+
 for label, config in (("base defconfig", defconfig), ("GSI profile", gsi_config)):
     require("CONFIG_DEVTMPFS=y" in config, f"{label} enables DEVTMPFS")
     require("CONFIG_DEVTMPFS_MOUNT=y" in config, f"{label} mounts devtmpfs at /dev")
+    require("CONFIG_SERIAL_MSM=y" in config, f"{label} builds the MSM UART driver")
+    require(
+        "CONFIG_SERIAL_MSM_CONSOLE=y" in config,
+        f"{label} registers ttyMSM console support",
+    )
 
 print("skip_initramfs console-bootstrap regression checks passed.")
