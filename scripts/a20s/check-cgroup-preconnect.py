@@ -33,7 +33,7 @@ for relative, (proto, callback, hook) in EXPECTED.items():
     if not re.search(rf"\.pre_connect\s*=\s*{re.escape(callback)}\s*,", initializer):
         fail(f"{relative}: {proto} does not register {callback}")
     if not re.search(
-        rf"static int {re.escape(callback)}\s*\([^{{]+?\)\s*\{{.*?{re.escape(hook)}",
+        rf"(?:static\s+)?int {re.escape(callback)}\s*\([^{{]+?\)\s*\{{.*?{re.escape(hook)}",
         source,
         re.S,
     ):
