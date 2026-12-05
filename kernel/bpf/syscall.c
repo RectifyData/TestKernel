@@ -604,7 +604,7 @@ static int bpf_obj_name_cpy(char *dst, const char *src)
 		len++;
 
 	for (i = 0; i < len; i++) {
-		if (!isalnum(src[i]) &&
+		if (!isalnum((unsigned char)src[i]) &&
 		    src[i] != '_' &&
 		    src[i] != '.')
 			return -EINVAL;
