@@ -112,12 +112,12 @@ static int test_blocked_ports_array(void)
 
     a.value = (uintptr_t)&result;
     if (bpf_call(BPF_MAP_LOOKUP_ELEM, &a) || result != value) {
-        fprintf(stderr, "blocked_ports_map lookup mismatch: %#llx\\n",
+        fprintf(stderr, "blocked_ports_map lookup mismatch: %#llx\n",
                 (unsigned long long)result);
         goto out;
     }
 
-    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024\\n");
+    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024\n");
     rc = 0;
 out:
     close(fd);
