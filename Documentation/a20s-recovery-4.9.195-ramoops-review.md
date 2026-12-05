@@ -12,6 +12,23 @@ The capture ends during early boot. It contains no conclusive kernel panic,
 fatal exception, Oops, or kernel stack dump. It therefore does not prove a
 kernel panic or establish the result of a complete Android boot.
 
+## Follow-up capture (4.9.227 recovery image)
+
+The follow-up archive contains `kernel.txt`, `last_kmsg.txt`, `logcat.txt`,
+`recovery.log`, and a console ramoops capture. Its kernel identifies itself as
+`4.9.227-perf+`; the boot command line and TWRP properties contain
+`androidboot.boot_recovery=1`. The device reaches TWRP and remains alive for
+about 3897 seconds. Recovery then requests `sys.powerctl='reboot,'`, init
+performs an orderly shutdown, and the PMIC reports `PS_HOLD (MSM controlled
+shutdown)`. There is no panic, Oops, watchdog bite, or kernel call trace.
+
+This is therefore a recovery/userspace-initiated reboot, not evidence that a
+kernel restart path failed. The archive also contains expected recovery-image
+compatibility errors (for example, recovery fstab/property parsing and
+missing firmware files) and non-fatal platform probe errors. They do not
+justify changing the kernel's device tree, TrustZone memory permissions, or
+vendor firmware without a normal-boot capture.
+
 ## Source fix applied to 4.9.227
 
 The FocalTech FT8006P SPI driver searched the kernel command line for
@@ -30,7 +47,12 @@ out-of-memory failure. A CI regression check covers both mismatch paths.
 The duplicate global `sec_powerkey` device seen in the older log is already
 guarded in `drivers/input/misc/qpnp-power-on.c`: creation is serialized with
 a mutex and only occurs while the singleton device pointer is empty. The
-older 4.9.195 log predates that branch implementation.
+older 4.9.195 log predates that branch implementation. The follow-up capture
+still reports the duplicate during an image built outside the current source
+state, so the branch now additionally gates creation on
+`sys_reset_dev == pon`, making ownership explicit rather than relying only on
+the singleton pointer. This is a warning cleanup and does not explain the
+recovery-requested reboot.
 
 ## Dynamic char-major exhaustion (fixed)
 

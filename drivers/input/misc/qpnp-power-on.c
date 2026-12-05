@@ -2887,7 +2887,7 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 	 * may create it.  Secondary PON devices otherwise collide with
 	 * the first device during multi-PMIC probe.
 	 */
-	if (sys_reset) {
+	if (sys_reset_dev == pon) {
 		mutex_lock(&sec_powerkey_lock);
 		if (!sec_powerkey_dev) {
 #if defined(CONFIG_DRV_SAMSUNG)
