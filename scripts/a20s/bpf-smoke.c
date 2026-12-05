@@ -2,6 +2,7 @@
 /* Run as a privileged user on the target kernel, not on the build host. */
 #include <errno.h>
 #include <linux/bpf.h>
+#include <linux/btf.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -124,6 +125,131 @@ out:
     return rc;
 }
 
+static size_t make_func_btf(uint8_t *buf, uint32_t linkage)
+{
+    static const char strings[] = "\0int\0uint64_t\0foo\0";
+    struct btf_header hdr = {0};
+    struct btf_type t = {0};
+    uint32_t int_data;
+    size_t off = sizeof(hdr);
+    size_t type_bytes;
+
+    memset(buf, 0, sizeof(hdr) + 56 + sizeof(strings) - 1);
+
+    t.name_off = 1;
+    t.info = BTF_KIND_INT << 24;
+    t.size = sizeof(uint32_t);
+    memcpy(buf + off, &t, sizeof(t));
+    off += sizeof(t);
+    int_data = (BTF_INT_SIGNED << 24) | 32;
+    memcpy(buf + off, &int_data, sizeof(int_data));
+    off += sizeof(int_data);
+
+    memset(&t, 0, sizeof(t));
+    t.name_off = 5;
+    t.info = BTF_KIND_INT << 24;
+    t.size = sizeof(uint64_t);
+    memcpy(buf + off, &t, sizeof(t));
+    off += sizeof(t);
+    int_data = 64;
+    memcpy(buf + off, &int_data, sizeof(int_data));
+    off += sizeof(int_data);
+
+    memset(&t, 0, sizeof(t));
+    t.info = BTF_KIND_FUNC_PROTO << 24;
+    t.type = 1;
+    memcpy(buf + off, &t, sizeof(t));
+    off += sizeof(t);
+
+    memset(&t, 0, sizeof(t));
+    t.name_off = 14;
+    t.info = (BTF_KIND_FUNC << 24) | linkage;
+    t.type = 3;
+    memcpy(buf + off, &t, sizeof(t));
+    off += sizeof(t);
+
+    type_bytes = off - sizeof(hdr);
+    memcpy(buf + off, strings, sizeof(strings) - 1);
+
+    hdr.magic = BTF_MAGIC;
+    hdr.version = BTF_VERSION;
+    hdr.hdr_len = sizeof(hdr);
+    hdr.type_off = 0;
+    hdr.type_len = type_bytes;
+    hdr.str_off = type_bytes;
+    hdr.str_len = sizeof(strings) - 1;
+    memcpy(buf, &hdr, sizeof(hdr));
+
+    return off + sizeof(strings) - 1;
+}
+
+/*
+ * Modern BTF uses BTF_KIND_FUNC.vlen for linkage.  Verify GLOBAL linkage
+ * loads, and verify the key/value BTF annotations used by Android maps are
+ * accepted by BPF_MAP_CREATE.
+ */
+static int test_btf_func_linkage_and_array(void)
+{
+    uint8_t blob[sizeof(struct btf_header) + 56 + 18] = {0};
+    char log[4096] = {0};
+    union bpf_attr a = {0};
+    int btf_fd, map_fd, invalid_fd;
+
+    a.btf = (uintptr_t)blob;
+    a.btf_size = make_func_btf(blob, 1); /* BTF_FUNC_GLOBAL */
+    a.btf_log_buf = (uintptr_t)log;
+    a.btf_log_size = sizeof(log);
+    a.btf_log_level = 1;
+    btf_fd = bpf_call(BPF_BTF_LOAD, &a);
+    if (btf_fd < 0) {
+        fprintf(stderr, "BTF GLOBAL function linkage rejected: %s; verifier: %s\n",
+                strerror(errno), log);
+        return 1;
+    }
+
+    memset(&a, 0, sizeof(a));
+    a.map_type = BPF_MAP_TYPE_ARRAY;
+    a.key_size = sizeof(uint32_t);
+    a.value_size = sizeof(uint64_t);
+    a.max_entries = 1024;
+    a.btf_fd = btf_fd;
+    a.btf_key_type_id = 1;
+    a.btf_value_type_id = 2;
+    memcpy(a.map_name, "bpf_btf_array", sizeof("bpf_btf_array"));
+    map_fd = bpf_call(BPF_MAP_CREATE, &a);
+    if (map_fd < 0) {
+        fprintf(stderr, "BTF-annotated Android ARRAY create failed: %s\n",
+                strerror(errno));
+        close(btf_fd);
+        return 1;
+    }
+    close(map_fd);
+    close(btf_fd);
+
+    memset(blob, 0, sizeof(blob));
+    memset(log, 0, sizeof(log));
+    memset(&a, 0, sizeof(a));
+    a.btf = (uintptr_t)blob;
+    a.btf_size = make_func_btf(blob, 3); /* invalid linkage */
+    a.btf_log_buf = (uintptr_t)log;
+    a.btf_log_size = sizeof(log);
+    a.btf_log_level = 1;
+    invalid_fd = bpf_call(BPF_BTF_LOAD, &a);
+    if (invalid_fd >= 0) {
+        close(invalid_fd);
+        fprintf(stderr, "invalid BTF FUNC linkage was accepted\n");
+        return 1;
+    }
+    if (errno != EINVAL) {
+        fprintf(stderr, "invalid BTF FUNC linkage returned %s, expected EINVAL\n",
+                strerror(errno));
+        return 1;
+    }
+
+    puts("PASS BTF FUNC linkage and BTF-annotated Android ARRAY map");
+    return 0;
+}
+
 /* Check verifier dispatch without installing traffic filters on the device. */
 static int test_relative_read(enum bpf_prog_type type, int expected)
 {
@@ -204,6 +330,7 @@ int main(void)
                    "BPF header mode ABI mismatch");
     return test(BPF_MAP_TYPE_HASH) | test(BPF_MAP_TYPE_LRU_HASH) |
            test_blocked_ports_array() |
+           test_btf_func_linkage_and_array() |
            test_relative_read(BPF_PROG_TYPE_SOCKET_FILTER, 1) |
            test_relative_read(BPF_PROG_TYPE_CGROUP_SKB, 1) |
            test_relative_read(BPF_PROG_TYPE_SCHED_CLS, 1) |
