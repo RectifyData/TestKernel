@@ -22,6 +22,7 @@
 #include <linux/kdev_t.h>
 #include <linux/syscalls.h>
 #include <linux/kconfig.h>
+#include <linux/errno.h>
 #include <linux/initramfs.h>
 
 /*
@@ -34,18 +35,22 @@ int __init default_rootfs(void)
 {
 	int err;
 
+	/*
+	 * skip_initramfs can leave /dev present but empty. Treat EEXIST as
+	 * success so that /dev/console is still created for PID 1.
+	 */
 	err = sys_mkdir((const char __user __force *) "/dev", 0755);
-	if (err < 0)
+	if (err < 0 && err != -EEXIST)
 		goto out;
 
 	err = sys_mknod((const char __user __force *) "/dev/console",
 			S_IFCHR | S_IRUSR | S_IWUSR,
 			new_encode_dev(MKDEV(5, 1)));
-	if (err < 0)
+	if (err < 0 && err != -EEXIST)
 		goto out;
 
 	err = sys_mkdir((const char __user __force *) "/root", 0700);
-	if (err < 0)
+	if (err < 0 && err != -EEXIST)
 		goto out;
 
 	return 0;
