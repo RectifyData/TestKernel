@@ -260,12 +260,12 @@ jobs:
       - name: Publish kernel release
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/a20s-modern-backports'
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
 
-          release_tag="a20s-kernel-\${GITHUB_RUN_ID}-\${GITHUB_RUN_ATTEMPT}"
+          release_tag="a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           if ! python3 scripts/a20s/release-notes.py > "$RUNNER_TEMP/a20s-changelog.md"; then
             printf 'Experimental rebuild of %s. Changelog comparison unavailable. Device boot compatibility is unverified.\n' "$GITHUB_SHA" > "$RUNNER_TEMP/a20s-changelog.md"
           fi
@@ -274,7 +274,7 @@ jobs:
           # each release; the key distinction is that this is not marked prerelease.
           gh release create "$release_tag" artifacts/* \
             --target "$GITHUB_SHA" \
-            --title "A20s kernel \${GITHUB_SHA:0:8}" \
+            --title "A20s kernel ${GITHUB_SHA:0:8}" \
             --notes-file "$RUNNER_TEMP/a20s-changelog.md"
 
           # Verify the release was published as a regular, non-draft release
