@@ -483,13 +483,19 @@ static int array_map_mmap(struct bpf_map *map, struct vm_area_struct *vma)
 	pgoff_t pgoff = PAGE_ALIGN(sizeof(*array)) >> PAGE_SHIFT;
 	u64 mmap_size = PAGE_ALIGN((u64)array->map.max_entries *
 				    array->elem_size);
-	u64 mmap_offset = (u64)vma->vm_pgoff << PAGE_SHIFT;
+	u64 mmap_pages = mmap_size >> PAGE_SHIFT;
+	u64 mmap_offset;
 	u64 mmap_len = vma->vm_end - vma->vm_start;
 
 	if (!(map->map_flags & BPF_F_MMAPABLE))
 		return -EINVAL;
 
-	if (mmap_offset > mmap_size || mmap_len > mmap_size - mmap_offset)
+	/* Validate the page offset before shifting it to avoid overflow. */
+	if ((u64)vma->vm_pgoff > mmap_pages)
+		return -EINVAL;
+
+	mmap_offset = (u64)vma->vm_pgoff << PAGE_SHIFT;
+	if (mmap_len > mmap_size - mmap_offset)
 		return -EINVAL;
 
 	return remap_vmalloc_range(vma, array_map_vmalloc_addr(array),
