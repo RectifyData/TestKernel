@@ -206,6 +206,8 @@ static int test_blocked_ports_array(void)
     printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024, MMAPABLE, bidirectional visibility and offset bounds\n");
     rc = 0;
 out:
+    if (mapped_page != MAP_FAILED)
+        munmap(mapped_page, page_size);
     if (mapped != MAP_FAILED)
         munmap(mapped, mmap_size);
     close(fd);
