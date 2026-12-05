@@ -60,9 +60,13 @@ change is `de2d8abe4`, and the regression checks are `c61f2921f`.
 The capture also records a FocalTech probe failure with `-12` while the kernel
 command line identifies the active panel as ILITEK 9881 HLT. This is consistent
 with a non-active touchscreen driver probing on a device whose active panel is
-ILITEK. The error is misleadingly reported as an allocation failure, but this
-capture alone does not establish a touchscreen boot blocker. No new device-tree,
-firmware, or panel change is justified solely by this message.
+ILITEK. The captured driver misleadingly reported this panel mismatch as an
+allocation failure. The active branch now logs an absent command-line token
+safely and returns `-ENODEV` for both an absent token and a non-matching panel,
+so the probe is reported as “not this device” rather than out of memory. This
+was implemented in `e5ac4b1c7` and is covered by
+`scripts/a20s/check-focaltech-probe.py`. No device-tree, firmware, or panel
+change is justified solely by this message.
 
 ## Warnings not changed without matching hardware evidence
 
