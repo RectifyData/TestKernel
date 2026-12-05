@@ -18,14 +18,14 @@ source = (ROOT / "net/core/filter.c").read_text(encoding="utf-8")
 smoke = (ROOT / "scripts/a20s/bpf-smoke.c").read_text(encoding="utf-8")
 
 match = re.search(
-    r"static const struct bpf_func_proto \\*\\s*cg_skb_func_proto"
-    r"\\s*\\([^)]*\\)\\s*\\{(?P<body>.*?)\\n\\}",
+    r"static const struct bpf_func_proto \*\s*cg_skb_func_proto"
+    r"\s*\([^)]*\)\s*\{(?P<body>.*?)\n\}",
     source,
     re.S,
 )
 require(match is not None, "cg_skb_func_proto() is missing")
 body = match.group("body")
-inet = re.search(r"#ifdef CONFIG_INET(.*?)#endif /\\* CONFIG_INET \\*/", body, re.S)
+inet = re.search(r"#ifdef CONFIG_INET(.*?)#endif /\* CONFIG_INET \*/", body, re.S)
 require(inet is not None, "CGROUP_SKB CONFIG_INET helper block is missing")
 
 helpers = {
@@ -37,20 +37,20 @@ helpers = {
 
 for name, (proto_name, return_type) in helpers.items():
     registration = (
-        rf"case\\s+BPF_FUNC_{name}\\s*:\\s*"
-        rf"return\\s+&{proto_name}\\s*;"
+        rf"case\s+BPF_FUNC_{name}\s*:\s*"
+        rf"return\s+&{proto_name}\s*;"
     )
     require(re.search(registration, inet.group(1)) is not None,
             f"CGROUP_SKB does not register BPF_FUNC_{name} -> {proto_name}")
 
     proto = re.search(
-        rf"static const struct bpf_func_proto {proto_name}\\s*=\\s*"
-        rf"\\{{(.*?)\\n\\}};",
+        rf"static const struct bpf_func_proto {proto_name}\s*=\s*"
+        rf"\{{(.*?)\n\}};",
         source,
         re.S,
     )
     require(proto is not None, f"{proto_name} definition is missing")
-    require(re.search(rf"\\.ret_type\\s*=\\s*{return_type}", proto.group(1)) is not None,
+    require(re.search(rf"\.ret_type\s*=\s*{return_type}", proto.group(1)) is not None,
             f"{proto_name} return type is not {return_type}")
 
 for name in ("sk_lookup_tcp", "sk_lookup_udp", "skc_lookup_tcp"):
