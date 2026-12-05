@@ -162,6 +162,9 @@ jobs:
           grep -Fxq CONFIG_SECURITY_SELINUX=y artifacts/kernel.config
           grep -Fxq CONFIG_DEVTMPFS=y artifacts/kernel.config
           grep -Fxq CONFIG_DEVTMPFS_MOUNT=y artifacts/kernel.config
+          grep -Fxq CONFIG_SERIAL_MSM=y artifacts/kernel.config
+          grep -Fxq CONFIG_SERIAL_MSM_CONSOLE=y artifacts/kernel.config
+          test -s out/drivers/tty/serial/msm_serial.o
           grep -Fxq CONFIG_SECURITY_SELINUX_DEVELOP=y artifacts/kernel.config
           grep -Fxq '# CONFIG_SECURITY_SELINUX_GSI_PERMISSIVE is not set' artifacts/kernel.config
           grep -Fxq CONFIG_ARM64_LEGACY_ISA_EMULATION=y artifacts/kernel.config
