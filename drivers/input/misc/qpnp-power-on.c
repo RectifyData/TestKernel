@@ -2831,13 +2831,23 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 					"qcom,resin-shutdown-disable");
 
 #ifdef CONFIG_SEC_BSP
-	rc = qpnp_pon_input_dispatch(pon, PON_RESIN);
-	if (rc)
-		dev_err(&pon->pdev->dev, "Unable to send input event\n");
+	/*
+	 * Secondary PMICs may have no PON key configuration. Do not
+	 * dispatch synthetic input events for lines that have no config.
+	 */
+	if (qpnp_get_cfg(pon, PON_RESIN)) {
+		rc = qpnp_pon_input_dispatch(pon, PON_RESIN);
+		if (rc)
+			dev_err(&pon->pdev->dev,
+				"Unable to send resin input event: %d\n", rc);
+	}
 
-	rc = qpnp_pon_input_dispatch(pon, PON_KPDPWR);
-	if (rc)
-		dev_err(&pon->pdev->dev, "Unable to send input event\n");
+	if (qpnp_get_cfg(pon, PON_KPDPWR)) {
+		rc = qpnp_pon_input_dispatch(pon, PON_KPDPWR);
+		if (rc)
+			dev_err(&pon->pdev->dev,
+				"Unable to send power-key input event: %d\n", rc);
+	}
 #endif
 
 	rc = device_create_file(&pdev->dev, &dev_attr_debounce_us);
