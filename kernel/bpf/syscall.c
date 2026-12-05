@@ -597,17 +597,16 @@ static int bpf_obj_name_cpy(char *dst, const char *src)
 	/*
 	 * BPF_OBJ_NAME_LEN includes the trailing NUL. Some Android BPF
 	 * loaders pass a completely filled 16-byte UAPI map_name field.
-	 * Store the longest valid kernel name (15 bytes) instead of
-	 * rejecting an otherwise valid map because that field has no NUL.
+	 * Validate every supplied byte, but store at most 15 characters
+	 * so the kernel name is always NUL-terminated.
 	 */
-	while (len < BPF_OBJ_NAME_LEN - 1 && src[len])
-		len++;
-
-	for (i = 0; i < len; i++) {
+	for (i = 0; i < BPF_OBJ_NAME_LEN && src[i]; i++) {
 		if (!isalnum((unsigned char)src[i]) &&
 		    src[i] != '_' &&
 		    src[i] != '.')
 			return -EINVAL;
+		if (len < BPF_OBJ_NAME_LEN - 1)
+			len++;
 	}
 
 	memset(dst, 0, BPF_OBJ_NAME_LEN);
