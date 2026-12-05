@@ -44,6 +44,12 @@ static void sync_icache_aliases(void *kaddr, unsigned long len)
 	}
 }
 
+void flush_uprobe_xol_access(struct page *page, unsigned long uaddr,
+			     void *kaddr, unsigned long len)
+{
+	sync_icache_aliases(kaddr, len);
+}
+
 static void flush_ptrace_access(struct vm_area_struct *vma, struct page *page,
 				unsigned long uaddr, void *kaddr,
 				unsigned long len)
