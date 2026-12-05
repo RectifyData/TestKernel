@@ -277,6 +277,72 @@ out:
     return rc;
 }
 
+/*
+ * Verify socket-lookup helper dispatch for CGROUP_SKB without attaching a
+ * program or generating traffic. The tuple is initialized on the BPF stack;
+ * lookup results are NULL-checked and every acquired reference is released.
+ */
+static int test_cgroup_skb_socket_lookup_helper(enum bpf_func_id helper)
+{
+    static const char license[] = "GPL";
+    char log[16384] = {0};
+    struct bpf_insn insns[] = {
+        { .code = BPF_ALU64 | BPF_MOV | BPF_X,
+          .dst_reg = BPF_REG_6, .src_reg = BPF_REG_1 },
+        { .code = BPF_ST | BPF_MEM | BPF_W,
+          .dst_reg = BPF_REG_10, .off = -16, .imm = 0 },
+        { .code = BPF_ST | BPF_MEM | BPF_W,
+          .dst_reg = BPF_REG_10, .off = -12, .imm = 0 },
+        { .code = BPF_ST | BPF_MEM | BPF_W,
+          .dst_reg = BPF_REG_10, .off = -8, .imm = 0 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_X,
+          .dst_reg = BPF_REG_1, .src_reg = BPF_REG_6 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_X,
+          .dst_reg = BPF_REG_2, .src_reg = BPF_REG_10 },
+        { .code = BPF_ALU64 | BPF_ADD | BPF_K,
+          .dst_reg = BPF_REG_2, .imm = -16 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_K,
+          .dst_reg = BPF_REG_3, .imm = 12 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_K,
+          .dst_reg = BPF_REG_4, .imm = -1 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_K,
+          .dst_reg = BPF_REG_5, .imm = 0 },
+        { .code = BPF_JMP | BPF_CALL, .imm = helper },
+        { .code = BPF_JMP | BPF_JEQ | BPF_K,
+          .dst_reg = BPF_REG_0, .imm = 0, .off = 2 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_X,
+          .dst_reg = BPF_REG_1, .src_reg = BPF_REG_0 },
+        { .code = BPF_JMP | BPF_CALL, .imm = BPF_FUNC_sk_release },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_K,
+          .dst_reg = BPF_REG_0, .imm = 1 },
+        { .code = BPF_JMP | BPF_EXIT },
+    };
+    union bpf_attr a = {0};
+    int fd;
+
+    a.prog_type = BPF_PROG_TYPE_CGROUP_SKB;
+    a.expected_attach_type = BPF_CGROUP_INET_EGRESS;
+    a.insn_cnt = sizeof(insns) / sizeof(insns[0]);
+    a.insns = (uintptr_t)insns;
+    a.license = (uintptr_t)license;
+    a.log_buf = (uintptr_t)log;
+    a.log_size = sizeof(log);
+    a.log_level = 1;
+
+    fd = bpf_call(BPF_PROG_LOAD, &a);
+    if (fd < 0) {
+        fprintf(stderr,
+                "CGROUP_SKB socket lookup helper %u failed: %s; verifier: %s\\n",
+                (unsigned int)helper, strerror(errno), log);
+        return 1;
+    }
+
+    close(fd);
+    printf("PASS CGROUP_SKB socket lookup helper %u and sk_release\\n",
+           (unsigned int)helper);
+    return 0;
+}
+
 static size_t make_func_btf(uint8_t *buf, uint32_t linkage)
 {
     static const char strings[] = "\0int\0uint64_t\0foo\0";
@@ -570,6 +636,9 @@ int main(void)
            test_kprobe_probe_read_helper(BPF_FUNC_probe_read_user_str) |
            test_kprobe_probe_read_helper(BPF_FUNC_probe_read_kernel_str) |
            test_kprobe_attach_cookie_helper() |
+           test_cgroup_skb_socket_lookup_helper(BPF_FUNC_sk_lookup_tcp) |
+           test_cgroup_skb_socket_lookup_helper(BPF_FUNC_sk_lookup_udp) |
+           test_cgroup_skb_socket_lookup_helper(BPF_FUNC_skc_lookup_tcp) |
            test_relative_read(BPF_PROG_TYPE_SOCKET_FILTER, 1) |
            test_relative_read(BPF_PROG_TYPE_CGROUP_SKB, 1) |
            test_relative_read(BPF_PROG_TYPE_SCHED_CLS, 1) |
