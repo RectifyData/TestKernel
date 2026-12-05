@@ -85,6 +85,7 @@ out:
 static int test_blocked_ports_array(void)
 {
     union bpf_attr a = {0};
+    struct bpf_map_info info = {0};
     uint32_t key = 1023;
     uint64_t value = 0x8000000000000001ULL;
     uint64_t result = 0;
@@ -94,13 +95,31 @@ static int test_blocked_ports_array(void)
     a.key_size = sizeof(key);
     a.value_size = sizeof(value);
     a.max_entries = 1024;
-    /* Android passes the 16-byte UAPI field without a NUL for this name. */
+    /*
+     * Exercise the full 16-byte UAPI name field without a NUL terminator.
+     * The kernel must safely store the 15-character BPF object name.
+     */
     memcpy(a.map_name, "blocked_ports_map", sizeof(a.map_name));
 
     fd = bpf_call(BPF_MAP_CREATE, &a);
     if (fd < 0) {
         perror("blocked_ports_map create");
         return 1;
+    }
+
+    memset(&a, 0, sizeof(a));
+    a.info.bpf_fd = fd;
+    a.info.info_len = sizeof(info);
+    a.info.info = (uintptr_t)&info;
+    if (bpf_call(BPF_OBJ_GET_INFO_BY_FD, &a) ||
+        info.type != BPF_MAP_TYPE_ARRAY ||
+        info.key_size != sizeof(key) ||
+        info.value_size != sizeof(value) ||
+        info.max_entries != 1024 ||
+        memcmp(info.name, "blocked_ports_m", BPF_OBJ_NAME_LEN - 1) ||
+        info.name[BPF_OBJ_NAME_LEN - 1] != '\\0') {
+        fprintf(stderr, "blocked_ports_map metadata or truncated name mismatch\\n");
+        goto out;
     }
 
     memset(&a, 0, sizeof(a));
@@ -114,12 +133,12 @@ static int test_blocked_ports_array(void)
 
     a.value = (uintptr_t)&result;
     if (bpf_call(BPF_MAP_LOOKUP_ELEM, &a) || result != value) {
-        fprintf(stderr, "blocked_ports_map lookup mismatch: %#llx\n",
+        fprintf(stderr, "blocked_ports_map lookup mismatch: %#llx\\n",
                 (unsigned long long)result);
         goto out;
     }
 
-    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024\n");
+    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024, 16-byte name truncation\\n");
     rc = 0;
 out:
     close(fd);
