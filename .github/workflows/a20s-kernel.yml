@@ -111,6 +111,8 @@ jobs:
       - name: Test MOPS and SVE emulator subsets with host stubs
         continue-on-error: true
         run: bash scripts/a20s/test-mops-emu.sh
+      - name: Test standalone A20s boot-image builder
+        run: python3 scripts/a20s/test-boot-image.py
       - name: Check BPF smoke test source
         continue-on-error: true
         if: github.ref == 'refs/heads/a20s-modern-backports'
@@ -227,6 +229,7 @@ jobs:
           rm -r artifacts/device-tree
           gzip -t artifacts/Image.gz
           gzip -dc artifacts/Image.gz | cmp - artifacts/Image
+          grep -Fxq CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE=y artifacts/kernel.config
           test -s artifacts/Image.gz-dtb
       - name: Verify staged EROFS and LRU code
         continue-on-error: true
@@ -251,18 +254,14 @@ jobs:
           cp scripts/a20s/{BACKPORTS,CGROUP-BACKPORT,FSVERITY-BACKPORT,BPF-FREEZE,MANUAL-BUILD}.md artifacts/
           cc -Wall -Wextra -Werror -fsyntax-only scripts/a20s/bpf-smoke.c
           cp scripts/a20s/bpf-smoke.c artifacts/
-      - name: Generate verified AnyKernel3 installer
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Generate standalone Samsung A20s boot.img
         run: |
-          mkdir -p "$RUNNER_TEMP/a20s-ak3-template"
-          gh release download a20s-kernel-46301253239-1 --pattern A20s-KSU-3.4.0-AnyKernel3.zip --dir "$RUNNER_TEMP/a20s-ak3-template"
-          python3 scripts/a20s/repack-anykernel.py "$RUNNER_TEMP/a20s-ak3-template/A20s-KSU-3.4.0-AnyKernel3.zip" artifacts
-          test -s artifacts/A20s-KSU-3.4.0-AnyKernel3.zip
-          unzip -tq artifacts/A20s-KSU-3.4.0-AnyKernel3.zip
-          echo "Checksum-pinned AnyKernel3 template repacked; physical device boot untested. Experimental builds are not stable releases." > artifacts/installer-status.txt
-          printf 'Source commit: %s\nWorkflow run: %s/%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> artifacts/installer-status.txt
-          sha256sum artifacts/A20s-KSU-3.4.0-AnyKernel3.zip >> artifacts/installer-status.txt
+          python3 scripts/a20s/make-boot-image.py artifacts/Image.gz-dtb artifacts/A20s-KSU-3.4.0-boot.img --info artifacts/boot-image-info.json
+          test "$(stat -c %s artifacts/A20s-KSU-3.4.0-boot.img)" -eq 67108864
+          printf '%s\n' 'Standalone Android boot image v1 for the A20s normal boot partition.' > artifacts/boot-image-status.txt
+          printf '%s\n' 'Image includes the appended DTB, Samsung SignerVer02 compatibility block, and 64 MiB partition footer.' >> artifacts/boot-image-status.txt
+          printf '%s\n' 'This image is not a recovery.img; recovery ramdisk and hardware boot are not verified.' >> artifacts/boot-image-status.txt
+          printf 'Source commit: %s\nWorkflow run: %s/%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> artifacts/boot-image-status.txt
           cd artifacts
           rm -f SHA256SUMS
           sha256sum * > SHA256SUMS
