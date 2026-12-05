@@ -80,6 +80,50 @@ out:
     return rc;
 }
 
+/* Exercise the exact plain ARRAY map shape used by Android 17 netd. */
+static int test_blocked_ports_array(void)
+{
+    union bpf_attr a = {0};
+    uint32_t key = 1023;
+    uint64_t value = 0x8000000000000001ULL;
+    uint64_t result = 0;
+    int fd, rc = 1;
+
+    a.map_type = BPF_MAP_TYPE_ARRAY;
+    a.key_size = sizeof(key);
+    a.value_size = sizeof(value);
+    a.max_entries = 1024;
+    memcpy(a.map_name, "blocked_ports_m", sizeof("blocked_ports_m"));
+
+    fd = bpf_call(BPF_MAP_CREATE, &a);
+    if (fd < 0) {
+        perror("blocked_ports_map create");
+        return 1;
+    }
+
+    memset(&a, 0, sizeof(a));
+    a.map_fd = fd;
+    a.key = (uintptr_t)&key;
+    a.value = (uintptr_t)&value;
+    if (bpf_call(BPF_MAP_UPDATE_ELEM, &a)) {
+        perror("blocked_ports_map update");
+        goto out;
+    }
+
+    a.value = (uintptr_t)&result;
+    if (bpf_call(BPF_MAP_LOOKUP_ELEM, &a) || result != value) {
+        fprintf(stderr, "blocked_ports_map lookup mismatch: %#llx\\n",
+                (unsigned long long)result);
+        goto out;
+    }
+
+    printf("PASS Android netd blocked_ports_map: ARRAY int/u64 x 1024\\n");
+    rc = 0;
+out:
+    close(fd);
+    return rc;
+}
+
 /* Check verifier dispatch without installing traffic filters on the device. */
 static int test_relative_read(enum bpf_prog_type type, int expected)
 {
@@ -159,6 +203,7 @@ int main(void)
     _Static_assert(BPF_HDR_START_MAC == 0 && BPF_HDR_START_NET == 1,
                    "BPF header mode ABI mismatch");
     return test(BPF_MAP_TYPE_HASH) | test(BPF_MAP_TYPE_LRU_HASH) |
+           test_blocked_ports_array() |
            test_relative_read(BPF_PROG_TYPE_SOCKET_FILTER, 1) |
            test_relative_read(BPF_PROG_TYPE_CGROUP_SKB, 1) |
            test_relative_read(BPF_PROG_TYPE_SCHED_CLS, 1) |
