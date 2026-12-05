@@ -506,6 +506,7 @@ union bpf_attr {
 						   * struct stored as the
 						   * map value
 						   */
+		__u64	map_extra;	/* extra map-specific options */
 	};
 
 	struct { /* anonymous struct used by BPF_MAP_*_ELEM commands */
