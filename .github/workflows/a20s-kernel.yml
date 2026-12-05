@@ -257,12 +257,36 @@ jobs:
         with:
           name: A20s-kernel
           path: artifacts/
-      - name: Publish kernel prerelease
+      - name: Publish kernel release
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/a20s-modern-backports'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: \${{ github.token }}
+        shell: bash
         run: |
+          set -euo pipefail
+
+          release_tag="a20s-kernel-\${GITHUB_RUN_ID}-\${GITHUB_RUN_ATTEMPT}"
           if ! python3 scripts/a20s/release-notes.py > "$RUNNER_TEMP/a20s-changelog.md"; then
-            printf 'Experimental rebuild of %s. Changelog comparison unavailable. Boot unverified.\n' "$GITHUB_SHA" > "$RUNNER_TEMP/a20s-changelog.md"
+            printf 'Experimental rebuild of %s. Changelog comparison unavailable. Device boot compatibility is unverified.\n' "$GITHUB_SHA" > "$RUNNER_TEMP/a20s-changelog.md"
           fi
-          gh release create "a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" artifacts/* --target "$GITHUB_SHA" --prerelease --title "A20s kernel ${GITHUB_SHA:0:8}" --notes-file "$RUNNER_TEMP/a20s-changelog.md"
+
+          # Publish a normal GitHub Release. GitHub still associates a tag with
+          # each release; the key distinction is that this is not marked prerelease.
+          gh release create "$release_tag" artifacts/* \
+            --target "$GITHUB_SHA" \
+            --title "A20s kernel \${GITHUB_SHA:0:8}" \
+            --notes-file "$RUNNER_TEMP/a20s-changelog.md"
+
+          # Verify the release was published as a regular, non-draft release
+          # and that the compiled artifacts were attached successfully.
+          release_json="$(gh release view "$release_tag" --json isDraft,isPrerelease,url,assets)"
+          jq -e '
+            .isDraft == false and
+            .isPrerelease == false and
+            (.assets | length) > 0
+          ' <<< "$release_json" >/dev/null
+
+          release_url="$(jq -r '.url' <<< "$release_json")"
+          asset_count="$(jq '.assets | length' <<< "$release_json")"
+          echo "Published regular GitHub Release: $release_url"
+          echo "Verified release assets: $asset_count"
