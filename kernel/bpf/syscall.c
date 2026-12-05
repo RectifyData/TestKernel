@@ -157,6 +157,23 @@ void *bpf_map_area_alloc(u64 size, int numa_node)
 					   flags, __builtin_return_address(0));
 }
 
+void *bpf_map_area_mmapable_alloc(u64 size, int numa_node)
+{
+	const gfp_t flags = __GFP_NOWARN | __GFP_ZERO;
+
+	/*
+	 * BPF_F_MMAPABLE arrays must live in vmalloc memory marked
+	 * VM_USERMAP. kmalloc memory cannot be remapped into userspace.
+	 */
+	if (size >= SIZE_MAX || !PAGE_ALIGNED(size))
+		return NULL;
+
+	return __vmalloc_node_range(size, PAGE_SIZE, VMALLOC_START, VMALLOC_END,
+				    GFP_KERNEL | __GFP_REPEAT | flags,
+				    PAGE_KERNEL, VM_USERMAP, numa_node,
+				    __builtin_return_address(0));
+}
+
 void bpf_map_area_free(void *area)
 {
 	kvfree(area);
