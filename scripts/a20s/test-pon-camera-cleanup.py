@@ -65,6 +65,7 @@ pon = (ROOT / "drivers/input/misc/qpnp-power-on.c").read_text(encoding="utf-8")
 flash = (ROOT / "drivers/media/platform/msm/camera_v2/sensor/flash/msm_flash.c").read_text(encoding="utf-8")
 flash_header = (ROOT / "drivers/media/platform/msm/camera_v2/sensor/flash/msm_flash.h").read_text(encoding="utf-8")
 sensor = (ROOT / "drivers/media/platform/msm/camera_v2/sensor/msm_sensor_driver.c").read_text(encoding="utf-8")
+dt_util = (ROOT / "drivers/media/platform/msm/camera_v2/sensor/io/msm_camera_dt_util.c").read_text(encoding="utf-8")
 
 # PON: primary PMIC owns the single global Samsung sysfs device.
 pon_probe = function_body(pon, "qpnp_pon_probe")
@@ -142,6 +143,18 @@ require("torch_leds_registered" in flash_header and
         "media_entity_initialized" in flash_header and
         "subdev_registered" in flash_header,
         "flash controller must track partial initialization for safe unwind")
+
+# Camera GPIO parsing must reject invalid indexes and free partial allocations.
+gpio_req = function_body(dt_util, "msm_camera_get_dt_gpio_req_tbl")
+gpio_init = function_body(dt_util, "msm_camera_init_gpio_pin_tbl")
+require(re.search(
+    r"if \(val_array\[i\] >= gpio_array_size\) \{\s*.*?rc = -EINVAL;\s*goto ERROR2;",
+    gpio_req, re.S) is not None,
+    "out-of-range GPIO request indexes must free the request table and return -EINVAL")
+require(re.search(
+    r'of_property_read_u32\(of_node, "qcom,gpio-vio".*?else if \(val >= gpio_array_size\) \{\s*.*?rc = -EINVAL;\s*goto ERROR;',
+    gpio_init, re.S) is not None,
+    "out-of-range qcom,gpio-vio indexes must not be reported as success")
 
 print("PASS: primary/secondary PON ownership, input dispatch and teardown")
 print("PASS: dcam_cal read-only permissions and module teardown")

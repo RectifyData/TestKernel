@@ -728,7 +728,8 @@ int msm_camera_get_dt_gpio_req_tbl(struct device_node *of_node,
 		if (val_array[i] >= gpio_array_size) {
 			pr_err("%s gpio req tbl index %d invalid\n",
 				__func__, val_array[i]);
-			return -EINVAL;
+			rc = -EINVAL;
+			goto ERROR2;
 		}
 		gconf->cam_gpio_req_tbl[i].gpio = gpio_array[val_array[i]];
 		CDBG("%s cam_gpio_req_tbl[%d].gpio = %d\n", __func__, i,
@@ -860,6 +861,7 @@ int msm_camera_init_gpio_pin_tbl(struct device_node *of_node,
 		} else if (val >= gpio_array_size) {
 			pr_err("%s:%d qcom,gpio-vio invalid %d\n",
 				__func__, __LINE__, val);
+			rc = -EINVAL;
 			goto ERROR;
 		}
 		gconf->gpio_num_info->gpio_num[SENSOR_GPIO_VIO] =
