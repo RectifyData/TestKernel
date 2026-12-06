@@ -252,6 +252,8 @@ module_param_named(
 );
 
 static struct qpnp_pon *sys_reset_dev;
+static struct device *sec_powerkey_dev;
+static DEFINE_MUTEX(sec_powerkey_lock);
 static DEFINE_SPINLOCK(spon_list_slock);
 static LIST_HEAD(spon_dev_list);
 
@@ -2298,6 +2300,22 @@ static ssize_t sysfs_powerkey_onoff_show(struct device *dev,
 
 static DEVICE_ATTR(sec_powerkey_pressed, 0444, sysfs_powerkey_onoff_show, NULL);
 
+static void qpnp_pon_sec_powerkey_destroy(void)
+{
+	mutex_lock(&sec_powerkey_lock);
+	if (sec_powerkey_dev) {
+		device_remove_file(sec_powerkey_dev,
+				   &dev_attr_sec_powerkey_pressed);
+#if defined(CONFIG_DRV_SAMSUNG)
+		sec_device_destroy(sec_powerkey_dev->devt);
+#else
+		device_destroy(sec_class, sec_powerkey_dev->devt);
+#endif
+		sec_powerkey_dev = NULL;
+	}
+	mutex_unlock(&sec_powerkey_lock);
+}
+
 static int read_gen2_pon_off_reason(struct qpnp_pon *pon, u16 *reason,
 					int *reason_index_offset)
 {
@@ -2385,9 +2403,9 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 	struct qpnp_pon *pon;
 	unsigned int base;
 	struct device_node *node = NULL;
-	struct device *sec_powerkey;
 	u32 delay = 0, s3_debounce = 0;
 	int rc, sys_reset, index;
+	bool twm_notifier_registered = false;
 	int reason_index_offset = 0;
 	u8 buf[2];
 	uint pon_sts = 0;
@@ -2664,13 +2682,15 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 		rc = pon_register_twm_notifier(pon);
 		if (rc < 0) {
 			pr_err("Failed to register TWM notifier rc=%d\n", rc);
-			return rc;
+			goto err_out;
 		}
+		twm_notifier_registered = true;
 		pon->pbs_dev_node = of_parse_phandle(pon->pdev->dev.of_node,
 						"qcom,pbs-client", 0);
 		if (!pon->pbs_dev_node) {
 			pr_err("Missing qcom,pbs-client property\n");
-			return -EINVAL;
+			rc = -EINVAL;
+			goto err_out;
 		}
 	}
 
@@ -2811,31 +2831,35 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 	pon->resin_shutdown_disable = of_property_read_bool(pdev->dev.of_node,
 					"qcom,resin-shutdown-disable");
 
-#if defined(CONFIG_DRV_SAMSUNG)
-	sec_powerkey = sec_device_create(8, NULL, "sec_powerkey");
-#else
-	sec_powerkey = device_create(sec_class, NULL, 8, NULL, "sec_powerkey");
-#endif
-	if (IS_ERR(sec_powerkey)) {
-		pr_err("Failed to create device(sec_powerkey)!\n");
-	} else {
-		rc = device_create_file(sec_powerkey, &dev_attr_sec_powerkey_pressed);
-		if (rc) {
-			pr_err("Failed to create device file in sysfs entries(%s)!\n",
-				dev_attr_sec_powerkey_pressed.attr.name);
-		}
-		dev_set_drvdata(sec_powerkey, pon);
+#ifdef CONFIG_SEC_BSP
+	/*
+	 * Secondary PMICs may not expose both key lines. Dispatch only
+	 * configured inputs so a missing PON type is not treated as an
+	 * input-event failure during probe.
+	 */
+	if (qpnp_get_cfg(pon, PON_RESIN)) {
+		rc = qpnp_pon_input_dispatch(pon, PON_RESIN);
+		if (rc)
+			dev_err(&pon->pdev->dev,
+				"Unable to send resin input event: %d\n", rc);
 	}
 
-#ifdef CONFIG_SEC_BSP
-	rc = qpnp_pon_input_dispatch(pon, PON_RESIN);
-	if (rc)
-		dev_err(&pon->pdev->dev, "Unable to send input event\n");
-
-	rc = qpnp_pon_input_dispatch(pon, PON_KPDPWR);
-	if (rc)
-		dev_err(&pon->pdev->dev, "Unable to send input event\n");
+	if (qpnp_get_cfg(pon, PON_KPDPWR)) {
+		rc = qpnp_pon_input_dispatch(pon, PON_KPDPWR);
+		if (rc)
+			dev_err(&pon->pdev->dev,
+				"Unable to send power-key input event: %d\n", rc);
+	}
 #endif
+
+	/* The system-reset and secondary-reset roles cannot share one PMIC. */
+	if (sys_reset && of_property_read_bool(pdev->dev.of_node,
+						"qcom,secondary-pon-reset")) {
+		dev_err(&pdev->dev,
+			"qcom,system-reset property shouldn't be used along with qcom,secondary-pon-reset property\n");
+		rc = -EINVAL;
+		goto err_out;
+	}
 
 	rc = device_create_file(&pdev->dev, &dev_attr_debounce_us);
 	if (rc) {
@@ -2845,19 +2869,11 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 
 	if (of_property_read_bool(pdev->dev.of_node,
 					"qcom,secondary-pon-reset")) {
-		if (sys_reset) {
-			dev_err(&pdev->dev,
-				"qcom,system-reset property shouldn't be used along with qcom,secondary-pon-reset property\n");
-			rc = -EINVAL;
-			goto err_out;
-		}
 		spin_lock_irqsave(&spon_list_slock, flags);
 		list_add(&pon->list, &spon_dev_list);
 		spin_unlock_irqrestore(&spon_list_slock, flags);
 		pon->is_spon = true;
 	}
-
-	/* config whether store the hard reset reason */
 	pon->store_hard_reset_reason = of_property_read_bool(pdev->dev.of_node,
 					"qcom,store-hard-reset-reason");
 
@@ -2868,14 +2884,61 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 	probe_board_and_set();
 
 	//bug438403,wuyuexiu_wt,add,2019/4/16,add hardware id
-	probe_hardwareid_and_set();
-	printk("Add qpnp_pon_probe end\n");
+ 	probe_hardwareid_and_set();
 
+	/*
+	 * sec_powerkey is a global class-device name. Only the PMIC marked
+	 * qcom,system-reset owns it; secondary PMICs must never recreate it.
+	 */
+	if (sys_reset) {
+		mutex_lock(&sec_powerkey_lock);
+		if (!sec_powerkey_dev) {
+#if defined(CONFIG_DRV_SAMSUNG)
+			sec_powerkey_dev = sec_device_create(8, pon,
+							     "sec_powerkey");
+#else
+			sec_powerkey_dev = device_create(sec_class, NULL, 8, pon,
+							 "sec_powerkey");
+#endif
+			if (IS_ERR_OR_NULL(sec_powerkey_dev)) {
+				rc = sec_powerkey_dev ?
+					PTR_ERR(sec_powerkey_dev) : -ENOMEM;
+				dev_err(&pdev->dev,
+					"Failed to create sec_powerkey device: %d\n", rc);
+				sec_powerkey_dev = NULL;
+			} else {
+				dev_set_drvdata(sec_powerkey_dev, pon);
+				rc = device_create_file(sec_powerkey_dev,
+							&dev_attr_sec_powerkey_pressed);
+				if (rc) {
+					dev_err(&pdev->dev,
+						"Failed to create sec_powerkey sysfs file: %d\n",
+						rc);
+#if defined(CONFIG_DRV_SAMSUNG)
+					sec_device_destroy(sec_powerkey_dev->devt);
+#else
+					device_destroy(sec_class,
+						       sec_powerkey_dev->devt);
+#endif
+					sec_powerkey_dev = NULL;
+				}
+			}
+		}
+		mutex_unlock(&sec_powerkey_lock);
+	}
+
+	dev_info(&pdev->dev, "Add qpnp_pon_probe end\n");
 	qpnp_pon_debugfs_init(pdev);
 	return 0;
 
 err_out:
-	if (sys_reset)
+	if (twm_notifier_registered)
+		qpnp_misc_twm_notifier_unregister(&pon->pon_nb);
+	if (pon->pbs_dev_node) {
+		of_node_put(pon->pbs_dev_node);
+		pon->pbs_dev_node = NULL;
+	}
+	if (sys_reset && sys_reset_dev == pon)
 		sys_reset_dev = NULL;
 	return rc;
 }
@@ -2891,6 +2954,16 @@ static int qpnp_pon_remove(struct platform_device *pdev)
 
 	if (pon->pon_input)
 		input_unregister_device(pon->pon_input);
+	if (sys_reset_dev == pon) {
+		qpnp_pon_sec_powerkey_destroy();
+		sys_reset_dev = NULL;
+	}
+	if (pon->support_twm_config)
+		qpnp_misc_twm_notifier_unregister(&pon->pon_nb);
+	if (pon->pbs_dev_node) {
+		of_node_put(pon->pbs_dev_node);
+		pon->pbs_dev_node = NULL;
+	}
 	qpnp_pon_debugfs_remove(pdev);
 	if (pon->is_spon) {
 		spin_lock_irqsave(&spon_list_slock, flags);

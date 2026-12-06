@@ -61,6 +61,7 @@ static struct msm_camera_i2c_fn_t msm_sensor_cci_func_tbl = {
 #ifdef SS_FLASH_LEVEL
 static struct device_attribute dev_attr_rear_flash;
 struct class *level_class;
+static struct device *level_device;
 struct msm_flash_ctrl_t *my_flash_ctrl = NULL;
 static int32_t flash_level = 0;
 #endif
@@ -1309,40 +1310,36 @@ static ssize_t show_rear_flash(struct device *dev, struct device_attribute *attr
         printk("wingtech show_rear_flash");
         return snprintf(buf, PAGE_SIZE, "%d\n",flash_level);
 }
-static ssize_t store_rear_flash(struct device *dev, struct device_attribute *attr, const char *buf, size_t cont)
+static ssize_t store_rear_flash(struct device *dev, struct device_attribute *attr,
+				const char *buf, size_t cont)
 {
 	int32_t temp = 0;
-	char *pvalue=NULL;
-	temp = simple_strtol(buf, &pvalue, 0);
-	printk("wingtech store_rear_flash : %d", temp);
-	if(temp == flash_level){
-		printk("wingtech same brightness level");
+	int32_t rc;
+
+	rc = kstrtoint(buf, 0, &temp);
+	if (rc)
+		return rc;
+	if (!my_flash_ctrl)
+		return -ENODEV;
+	if (temp == flash_level)
 		return cont;
-	}
-	else if((temp == 1001) || (temp  == 1)){
-		msm_flash_level(my_flash_ctrl, 12);
-		printk("wingtech 12");
-	}
-	else if((temp == 1002) || (temp  == 2)){
-		msm_flash_level(my_flash_ctrl, 25);
-		printk("wingtech 25");
-	}
-	else if((temp == 1003) || (temp == 3)){
-		msm_flash_level(my_flash_ctrl, 35);
-		printk("wingtech 35");
-	}
-	else if((temp == 1005) || (temp == 5)){
-		msm_flash_level(my_flash_ctrl, 50);
-		printk("wingtech 50");
-	}
-	else if((temp == 1007) || (temp == 7)){
-		msm_flash_level(my_flash_ctrl, 65);
-		printk("wingtech 65");
-	}
-	else {
-		msm_flash_off(my_flash_ctrl, 0);
-		printk("wingtech off");
-	}
+
+	if ((temp == 1001) || (temp == 1))
+		rc = msm_flash_level(my_flash_ctrl, 12);
+	else if ((temp == 1002) || (temp == 2))
+		rc = msm_flash_level(my_flash_ctrl, 25);
+	else if ((temp == 1003) || (temp == 3))
+		rc = msm_flash_level(my_flash_ctrl, 35);
+	else if ((temp == 1005) || (temp == 5))
+		rc = msm_flash_level(my_flash_ctrl, 50);
+	else if ((temp == 1007) || (temp == 7))
+		rc = msm_flash_level(my_flash_ctrl, 65);
+	else
+		rc = msm_flash_off(my_flash_ctrl, 0);
+
+	if (rc)
+		return rc;
+
 	flash_level = temp;
 	return cont;
 }
@@ -1351,33 +1348,64 @@ static DEVICE_ATTR(rear_flash, 0664, show_rear_flash, store_rear_flash);
 
 int samsung_flash_level_node_create(void)
 {
-        int32_t rc = 0;
-        struct device *level_device;
+	int rc;
 
-        level_class = class_create(THIS_MODULE, "camera");
-                pr_err("kzalloc for tp_gesture_device failed!\n");
-        level_device = kzalloc(sizeof(struct device), GFP_KERNEL);
+	if (level_device)
+		return 0;
 
-        if (!level_device) {
-                pr_err("kzalloc for tp_gesture_device failed!\n");
-        }
+	level_class = class_create(THIS_MODULE, "camera");
+	if (IS_ERR(level_class)) {
+		rc = PTR_ERR(level_class);
+		level_class = NULL;
+		pr_err("Failed to create camera class: %d\n", rc);
+		return rc;
+	}
 
-        level_device = device_create(level_class, NULL, 0, NULL, "flash");
-        if (rc){
-                pr_err("device_register for tp_gesture failed!\n");
-        }
-        rc = device_create_file(level_device, &dev_attr_rear_flash);
-        if (rc < 0){
-                pr_err("failed: dual camera sys");
-                kfree(level_device);//bug 621311,jiaozhibin.wt,add,2021/01/19,86117 project for fix resource leak
-        }
-        return rc;
+	/* device_create() owns allocation and registration of this device. */
+	level_device = device_create(level_class, NULL, 0, NULL, "flash");
+	if (IS_ERR(level_device)) {
+		rc = PTR_ERR(level_device);
+		level_device = NULL;
+		class_destroy(level_class);
+		level_class = NULL;
+		pr_err("Failed to create flash device: %d\n", rc);
+		return rc;
+	}
+
+	rc = device_create_file(level_device, &dev_attr_rear_flash);
+	if (rc) {
+		pr_err("Failed to create rear_flash sysfs file: %d\n", rc);
+		device_unregister(level_device);
+		level_device = NULL;
+		class_destroy(level_class);
+		level_class = NULL;
+		return rc;
+	}
+
+	return 0;
+}
+
+static void samsung_flash_level_node_destroy(void)
+{
+	if (level_device) {
+		device_remove_file(level_device, &dev_attr_rear_flash);
+		device_unregister(level_device);
+		level_device = NULL;
+	}
+	if (level_class) {
+		class_destroy(level_class);
+		level_class = NULL;
+	}
+	my_flash_ctrl = NULL;
 }
 #endif
 //--bug 600732,jiaozhibin.wt,modify,2020/12/21,86117 project for add flash node
 
 static int32_t msm_flash_platform_probe(struct platform_device *pdev)
 {
+#ifdef SS_FLASH_LEVEL
+	int node_rc;
+#endif
 	int32_t rc = 0;
 	struct msm_flash_ctrl_t *flash_ctrl = NULL;
 	struct msm_camera_cci_client *cci_client = NULL;
@@ -1451,8 +1479,12 @@ static int32_t msm_flash_platform_probe(struct platform_device *pdev)
 
 //+ExtB P200121-02469 [camera-BSP][feature],yinjie.wt add 2020/02/20 for flash level
 #ifdef SS_FLASH_LEVEL
-        samsung_flash_level_node_create();
-        my_flash_ctrl = flash_ctrl;
+	my_flash_ctrl = flash_ctrl;
+	node_rc = samsung_flash_level_node_create();
+	if (node_rc)
+		dev_warn(&pdev->dev,
+			 "Unable to create optional rear_flash sysfs node: %d\n",
+			 node_rc);
 #endif
 //-ExtB P200121-02469 [camera-BSP][feature],yinjie.wt add 2020/02/20 for flash level
 
@@ -1491,6 +1523,9 @@ static int __init msm_flash_init_module(void)
 static void __exit msm_flash_exit_module(void)
 {
 	platform_driver_unregister(&msm_flash_platform_driver);
+#ifdef SS_FLASH_LEVEL
+	samsung_flash_level_node_destroy();
+#endif
 }
 
 static struct msm_flash_table msm_pmic_flash_table = {
