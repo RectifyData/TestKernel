@@ -9,6 +9,8 @@ on:
       - 'drivers/input/misc/qpnp-power-on.c'
       - 'drivers/input/touchscreen/focaltech_touch_n9/**'
       - 'drivers/video/fbdev/msm/mdss_dsi_panel.c'
+      - 'drivers/soc/qcom/wcnss/**'
+      - 'drivers/platform/msm/ipa/ipa_v2/**'
       - 'drivers/video/fbdev/msm/mdss_dsi.c'
       - 'drivers/video/fbdev/msm/mdss_dsi.h'
       - 'drivers/media/platform/msm/camera_v2/sensor/**'
@@ -134,6 +136,9 @@ jobs:
       - name: Verify FT8006P panel reset GPIO cleanup
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-ft-panel-reset-cleanup.py
+      - name: Verify WCNSS and IPA/RMNET networking paths
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        run: python3 scripts/a20s/test-networking.py
       - name: Verify Android Tethering socket-storage verifier compatibility
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-sk-storage-verifier.py

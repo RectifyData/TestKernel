@@ -81,6 +81,8 @@ extern struct mutex ipa_qmi_lock;
 struct ipa_qmi_context {
 struct ipa_ioc_ext_intf_prop q6_ul_filter_rule[MAX_NUM_Q6_RULE];
 u32 q6_ul_filter_rule_hdl[MAX_NUM_Q6_RULE];
+u32 q6_ul_filter_rule_ip[MAX_NUM_Q6_RULE];
+bool q6_ul_filter_rule_installed[MAX_NUM_Q6_RULE];
 int num_ipa_install_fltr_rule_req_msg;
 struct ipa_install_fltr_rule_req_msg_v01
 		ipa_install_fltr_rule_req_msg_cache[MAX_NUM_QMI_RULE_CACHE];

@@ -1085,6 +1085,11 @@ static int wcn36xx_platform_get_resources(struct wcn36xx *wcn,
 
 	/* Map the CCU memory */
 	index = of_property_match_string(mmio_node, "reg-names", "ccu");
+	if (index < 0) {
+		wcn36xx_err("failed to find ccu memory resource\n");
+		ret = index;
+		goto put_mmio_node;
+	}
 	wcn->ccu_base = of_iomap(mmio_node, index);
 	if (!wcn->ccu_base) {
 		wcn36xx_err("failed to map ccu memory\n");
@@ -1094,6 +1099,11 @@ static int wcn36xx_platform_get_resources(struct wcn36xx *wcn,
 
 	/* Map the DXE memory */
 	index = of_property_match_string(mmio_node, "reg-names", "dxe");
+	if (index < 0) {
+		wcn36xx_err("failed to find dxe memory resource\n");
+		ret = index;
+		goto unmap_ccu;
+	}
 	wcn->dxe_base = of_iomap(mmio_node, index);
 	if (!wcn->dxe_base) {
 		wcn36xx_err("failed to map dxe memory\n");
@@ -1131,6 +1141,11 @@ static int wcn36xx_probe(struct platform_device *pdev)
 	wcn->hw = hw;
 	wcn->dev = &pdev->dev;
 	wcn->ctrl_ops = pdev->dev.platform_data;
+	if (!wcn->ctrl_ops) {
+		wcn36xx_err("missing platform control operations\n");
+		ret = -EINVAL;
+		goto out_wq;
+	}
 
 	mutex_init(&wcn->hal_mutex);
 
@@ -1195,8 +1210,7 @@ static struct platform_driver wcn36xx_driver = {
 
 static int __init wcn36xx_init(void)
 {
-	platform_driver_register(&wcn36xx_driver);
-	return 0;
+	return platform_driver_register(&wcn36xx_driver);
 }
 module_init(wcn36xx_init);
 

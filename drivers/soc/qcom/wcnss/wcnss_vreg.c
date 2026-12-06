@@ -491,6 +491,8 @@ xo_configure:
 		    auto_detect ==  WCNSS_XO_19MHZ) {
 			clk_rf = clk_get(dev, "rf_clk");
 			if (IS_ERR(clk_rf)) {
+				rc = PTR_ERR(clk_rf);
+				clk_rf = NULL;
 				wcnss_log(ERR, "Couldn't get rf_clk\n");
 				goto fail;
 			}
@@ -508,6 +510,8 @@ xo_configure:
 		    auto_detect ==  WCNSS_XO_19MHZ) {
 		clk_rf = clk_get(dev, "rf_clk");
 		if (IS_ERR(clk_rf)) {
+			rc = PTR_ERR(clk_rf);
+			clk_rf = NULL;
 			wcnss_log(ERR, "Couldn't get rf_clk\n");
 			goto fail;
 		}
