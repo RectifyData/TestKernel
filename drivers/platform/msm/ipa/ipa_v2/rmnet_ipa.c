@@ -412,28 +412,38 @@ int copy_ul_filter_rule_to_ipa(struct ipa_install_fltr_rule_req_msg_v01
 {
 	int i, j;
 
+	if (!rule_req || !rule_hdl || !ipa_qmi_ctx)
+		return -EINVAL;
+
 	/* prevent multi-threads accessing num_q6_rule */
 	mutex_lock(&add_mux_channel_lock);
 	if (rule_req->filter_spec_list_valid == true) {
 		num_q6_rule = rule_req->filter_spec_list_len;
 		IPAWANDBG("Received (%d) install_flt_req\n", num_q6_rule);
 	} else {
+		/*
+		 * An absent optional list means that the modem is clearing
+		 * its UL filter rules. Keep the old rule cache intact until
+		 * wwan_del_ul_flt_rule_to_ipa() removes the installed rules.
+		 */
 		num_q6_rule = 0;
-		IPAWANERR("got no UL rules from modem\n");
+		IPAWANDBG("Received empty UL filter list from modem\n");
 		mutex_unlock(&add_mux_channel_lock);
-		return -EINVAL;
+		return 0;
+	}
+
+	if (num_q6_rule > MAX_NUM_Q6_RULE) {
+		IPAWANERR("modem supplied %d UL rules; maximum is %d\n",
+			num_q6_rule, MAX_NUM_Q6_RULE);
+		goto failure;
 	}
 
 	/* copy UL filter rules from Modem*/
 	for (i = 0; i < num_q6_rule; i++) {
-		/* check if rules overside the cache*/
-		if (i == MAX_NUM_Q6_RULE) {
-			IPAWANERR("Reaching (%d) max cache ",
-				MAX_NUM_Q6_RULE);
-			IPAWANERR(" however total (%d)\n",
-				num_q6_rule);
-			goto failure;
-		}
+		/* Clear optional attributes left by the previous request. */
+		memset(&ipa_qmi_ctx->q6_ul_filter_rule[i], 0,
+			sizeof(ipa_qmi_ctx->q6_ul_filter_rule[i]));
+
 		/* construct UL_filter_rule handler QMI use-cas */
 		ipa_qmi_ctx->q6_ul_filter_rule[i].filter_hdl =
 			UL_FILTER_RULE_HANDLE_START + i;
@@ -737,7 +747,10 @@ static int wwan_del_ul_flt_rule_to_ipa(void)
 	param->num_hdls = (uint8_t) 1;
 
 	for (i = 0; i < old_num_q6_rule; i++) {
-		param->ip = ipa_qmi_ctx->q6_ul_filter_rule[i].ip;
+		if (!ipa_qmi_ctx->q6_ul_filter_rule_installed[i])
+			continue;
+
+		param->ip = ipa_qmi_ctx->q6_ul_filter_rule_ip[i];
 		memset(&flt_rule_entry, 0, sizeof(struct ipa_flt_rule_del));
 		flt_rule_entry.hdl = ipa_qmi_ctx->q6_ul_filter_rule_hdl[i];
 		/* debug rt-hdl*/
@@ -749,6 +762,7 @@ static int wwan_del_ul_flt_rule_to_ipa(void)
 			kfree(param);
 			return -EFAULT;
 		}
+		ipa_qmi_ctx->q6_ul_filter_rule_installed[i] = false;
 	}
 
 	/* set UL filter-rule add-indication */
