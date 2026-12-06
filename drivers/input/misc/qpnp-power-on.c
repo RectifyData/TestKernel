@@ -2894,7 +2894,7 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 		mutex_lock(&sec_powerkey_lock);
 		if (!sec_powerkey_dev) {
 #if defined(CONFIG_DRV_SAMSUNG)
-			sec_powerkey_dev = sec_device_create(8, &pdev->dev,
+			sec_powerkey_dev = sec_device_create(8, pon,
 							     "sec_powerkey");
 #else
 			sec_powerkey_dev = device_create(sec_class, NULL, 8, pon,
