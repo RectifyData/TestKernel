@@ -458,7 +458,8 @@ static int mdss_dsi_request_gpios(struct mdss_dsi_ctrl_pdata *ctrl_pdata)
 			goto bklt_en_gpio_err;
 		}
 	}
-	if (gpio_is_valid(ctrl_pdata->vdd_ext_gpio)) {
+	if (gpio_is_valid(ctrl_pdata->vdd_ext_gpio) &&
+	    !ctrl_pdata->vdd_ext_gpio_requested) {
 		rc = gpio_request(ctrl_pdata->vdd_ext_gpio,
 						"vdd_enable");
 		if (rc) {

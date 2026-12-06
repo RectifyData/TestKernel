@@ -104,6 +104,9 @@ checks = {
     "external supply request is tracked": (
         "ctrl_pdata->vdd_ext_gpio_requested = true;" in request
     ),
+    "already-owned VDD GPIO is not requested twice": (
+        "&& !ctrl_pdata->vdd_ext_gpio_requested" in request
+    ),
     "request unwind has a single VDD error label": (
         request.count("vdd_en_gpio_err:") == 1
     ),
