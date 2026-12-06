@@ -140,50 +140,60 @@ static int handle_indication_req(void *req_h, void *req)
 
 static int handle_install_filter_rule_req(void *req_h, void *req)
 {
-	struct ipa_install_fltr_rule_req_msg_v01 *rule_req;
+	struct ipa_install_fltr_rule_req_msg_v01 *rule_req = req;
 	struct ipa_install_fltr_rule_resp_msg_v01 resp;
 	uint32_t rule_hdl[MAX_NUM_Q6_RULE];
-	int rc = 0, i;
+	int install_rc, send_rc, i;
 
-	rule_req = (struct ipa_install_fltr_rule_req_msg_v01 *)req;
+	if (!rule_req)
+		return -EINVAL;
+
 	memset(rule_hdl, 0, sizeof(rule_hdl));
-	memset(&resp, 0, sizeof(struct ipa_install_fltr_rule_resp_msg_v01));
+	memset(&resp, 0, sizeof(resp));
 	IPAWANDBG("Received install filter Request\n");
 
-	rc = copy_ul_filter_rule_to_ipa((struct
-		ipa_install_fltr_rule_req_msg_v01*)req, rule_hdl);
-	if (rc)
-		IPAWANERR("copy UL rules from modem is failed\n");
-
-	resp.resp.result = IPA_QMI_RESULT_SUCCESS_V01;
-	if (rule_req->filter_spec_list_valid == true) {
-		resp.filter_handle_list_valid = true;
-		if (rule_req->filter_spec_list_len > MAX_NUM_Q6_RULE) {
-			resp.filter_handle_list_len = MAX_NUM_Q6_RULE;
-			IPAWANERR("installed (%d) max Q6-UL rules ",
-			MAX_NUM_Q6_RULE);
-			IPAWANERR("but modem gives total (%u)\n",
-			rule_req->filter_spec_list_len);
-		} else {
+	/*
+	 * An absent optional list is a valid request to clear the modem's
+	 * UL filter rules. copy_ul_filter_rule_to_ipa() handles that case
+	 * as an empty list. Malformed or oversized lists must not be
+	 * acknowledged as successful.
+	 */
+	install_rc = copy_ul_filter_rule_to_ipa(rule_req, rule_hdl);
+	if (install_rc) {
+		IPAWANERR("copy UL rules from modem failed: %d\n",
+			install_rc);
+		resp.resp.result = IPA_QMI_RESULT_FAILURE_V01;
+		resp.resp.error = install_rc == -EINVAL ?
+			IPA_QMI_ERR_MALFORMED_MSG_V01 :
+			IPA_QMI_ERR_INTERNAL_V01;
+	} else {
+		resp.resp.result = IPA_QMI_RESULT_SUCCESS_V01;
+		if (rule_req->filter_spec_list_valid) {
+			resp.filter_handle_list_valid = true;
 			resp.filter_handle_list_len =
 				rule_req->filter_spec_list_len;
+
+			for (i = 0; i < resp.filter_handle_list_len; i++) {
+				resp.filter_handle_list[i].filter_spec_identifier =
+					rule_req->filter_spec_list[i].
+					filter_spec_identifier;
+				resp.filter_handle_list[i].filter_handle =
+					rule_hdl[i];
+			}
 		}
-	} else {
-		resp.filter_handle_list_valid = false;
 	}
 
-	/* construct UL filter rules response to Modem*/
-	for (i = 0; i < resp.filter_handle_list_len; i++) {
-		resp.filter_handle_list[i].filter_spec_identifier =
-			rule_req->filter_spec_list[i].filter_spec_identifier;
-		resp.filter_handle_list[i].filter_handle = rule_hdl[i];
-	}
-
-	rc = qmi_send_resp_from_cb(ipa_svc_handle, curr_conn, req_h,
+	send_rc = qmi_send_resp_from_cb(ipa_svc_handle, curr_conn, req_h,
 			&ipa_install_fltr_rule_resp_desc, &resp, sizeof(resp));
+	if (send_rc) {
+		IPAWANERR("failed to send install filter response: %d\n",
+			send_rc);
+		return send_rc;
+	}
 
-	IPAWANDBG("Replied to install filter request\n");
-	return rc;
+	IPAWANDBG("Replied to install filter request (install rc %d)\n",
+		install_rc);
+	return install_rc;
 }
 
 static int handle_filter_installed_notify_req(void *req_h, void *req)
@@ -292,7 +302,8 @@ static int ipa_a5_svc_req_cb(struct qmi_handle *handle, void *conn_h,
 		break;
 	case QMI_IPA_INSTALL_FILTER_RULE_REQ_V01:
 		rc = handle_install_filter_rule_req(req_h, req);
-		rc = wwan_update_mux_channel_prop();
+		if (!rc)
+			rc = wwan_update_mux_channel_prop();
 		break;
 	case QMI_IPA_FILTER_INSTALLED_NOTIF_REQ_V01:
 		rc = handle_filter_installed_notify_req(req_h, req);
