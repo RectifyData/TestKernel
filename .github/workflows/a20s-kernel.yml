@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'drivers/video/fbdev/msm/mdss_dsi_panel.c'
       - 'arch/arm64/configs/a20s_eur_open_defconfig'
 
 concurrency:
@@ -35,6 +36,8 @@ jobs:
           echo "CROSS_COMPILE=$tc/bin/aarch64-linux-android-" >> "$GITHUB_ENV"
       - name: Test MOPS and SVE emulator subsets with host stubs
         run: bash scripts/a20s/test-mops-emu.sh
+      - name: Verify FT8006P panel reset GPIO cleanup
+        run: python3 scripts/a20s/check-ft-panel-reset-cleanup.py
       - name: Compile kernel
         env:
           HOSTCFLAGS: -fcommon
