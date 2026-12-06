@@ -4,6 +4,7 @@
 #include <linux/bpf.h>
 #include <linux/btf.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -143,6 +144,80 @@ static int test_blocked_ports_array(void)
 out:
     close(fd);
     return rc;
+}
+
+/* Load Android netd's real blocked-port lookup shape for IPv4 and IPv6 bind hooks. */
+static int test_cgroup_sock_addr_bind_map(enum bpf_attach_type attach_type)
+{
+    static const char license[] = "GPL";
+    char log[16384] = {0};
+    union bpf_attr map = {0}, prog = {0};
+    struct bpf_insn insns[] = {
+        { .code = BPF_ALU64 | BPF_MOV | BPF_X,
+          .dst_reg = BPF_REG_6, .src_reg = BPF_REG_1 },
+        { .code = BPF_LDX | BPF_W | BPF_MEM,
+          .dst_reg = BPF_REG_2, .src_reg = BPF_REG_6,
+          .off = offsetof(struct bpf_sock_addr, user_port) },
+        /* Keep the ARRAY key in range [0, 1023], as for a 16-bit port. */
+        { .code = BPF_JMP | BPF_JGT | BPF_K,
+          .dst_reg = BPF_REG_2, .imm = 65535, .off = 9 },
+        { .code = BPF_ALU64 | BPF_RSH | BPF_K,
+          .dst_reg = BPF_REG_2, .imm = 6 },
+        { .code = BPF_STX | BPF_W | BPF_MEM,
+          .dst_reg = BPF_REG_10, .src_reg = BPF_REG_2, .off = -4 },
+        { .code = BPF_LD | BPF_DW | BPF_IMM,
+          .dst_reg = BPF_REG_1, .src_reg = BPF_PSEUDO_MAP_FD },
+        { .code = 0 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_X,
+          .dst_reg = BPF_REG_2, .src_reg = BPF_REG_10 },
+        { .code = BPF_ALU64 | BPF_ADD | BPF_K,
+          .dst_reg = BPF_REG_2, .imm = -4 },
+        { .code = BPF_JMP | BPF_CALL, .imm = BPF_FUNC_map_lookup_elem },
+        { .code = BPF_JMP | BPF_JEQ | BPF_K,
+          .dst_reg = BPF_REG_0, .imm = 0, .off = 1 },
+        { .code = BPF_LDX | BPF_DW | BPF_MEM,
+          .dst_reg = BPF_REG_0, .src_reg = BPF_REG_0 },
+        { .code = BPF_ALU64 | BPF_MOV | BPF_K,
+          .dst_reg = BPF_REG_0, .imm = 1 },
+        { .code = BPF_JMP | BPF_EXIT },
+    };
+    int map_fd, prog_fd;
+
+    map.map_type = BPF_MAP_TYPE_ARRAY;
+    map.key_size = sizeof(uint32_t);
+    map.value_size = sizeof(uint64_t);
+    map.max_entries = 1024;
+    memcpy(map.map_name, "blocked_ports_map", sizeof(map.map_name));
+    map_fd = bpf_call(BPF_MAP_CREATE, &map);
+    if (map_fd < 0) {
+        perror("bind BPF map create");
+        return 1;
+    }
+
+    insns[5].imm = map_fd;
+    prog.prog_type = BPF_PROG_TYPE_CGROUP_SOCK_ADDR;
+    prog.expected_attach_type = attach_type;
+    prog.insn_cnt = sizeof(insns) / sizeof(insns[0]);
+    prog.insns = (uintptr_t)insns;
+    prog.license = (uintptr_t)license;
+    prog.log_buf = (uintptr_t)log;
+    prog.log_size = sizeof(log);
+    prog.log_level = 1;
+
+    prog_fd = bpf_call(BPF_PROG_LOAD, &prog);
+    if (prog_fd < 0) {
+        fprintf(stderr,
+                "CGROUP_SOCK_ADDR bind attach type %u failed: %s; verifier: %s\n",
+                (unsigned int)attach_type, strerror(errno), log);
+        close(map_fd);
+        return 1;
+    }
+
+    close(prog_fd);
+    close(map_fd);
+    printf("PASS CGROUP_SOCK_ADDR bind attach type %u: user_port, ARRAY map_lookup_elem and u64 value access\n",
+           (unsigned int)attach_type);
+    return 0;
 }
 
 /* Exercise BPF_F_MMAPABLE independently of Android netd's map definition. */
@@ -629,6 +704,8 @@ int main(void)
                    "BPF header mode ABI mismatch");
     return test(BPF_MAP_TYPE_HASH) | test(BPF_MAP_TYPE_LRU_HASH) |
            test_blocked_ports_array() |
+           test_cgroup_sock_addr_bind_map(BPF_CGROUP_INET4_BIND) |
+           test_cgroup_sock_addr_bind_map(BPF_CGROUP_INET6_BIND) |
            test_mmapable_array() |
            test_btf_func_linkage_and_array() |
            test_kprobe_probe_read_helper(BPF_FUNC_probe_read_user) |
