@@ -26,16 +26,31 @@ def between(source, start, end):
     return source[first:last]
 
 
-ft = between(
+def function_before_marker(source, start, marker):
+    first = source.find(start)
+    if first < 0:
+        raise SystemExit("FAIL: cannot locate " + start)
+    marker_pos = source.find(marker, first + len(start))
+    if marker_pos < 0:
+        raise SystemExit("FAIL: cannot locate function marker after " + start)
+    close = source.rfind("\n}", first, marker_pos)
+    if close < 0:
+        raise SystemExit("FAIL: cannot locate closing brace before " + marker)
+    return source[first:close + 2]
+
+
+ft = function_before_marker(
     panel,
     "int mdss_dsi_ft_panel_reset(",
-    "\n}\n\n//-bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p",
+    "//-bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p",
 )
-generic = between(
+generic = function_before_marker(
     panel,
     "int mdss_dsi_panel_reset(",
-    "\n}\n\n//+bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p",
+    "//+bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p",
 )
+
+
 request = between(
     panel,
     "static int mdss_dsi_request_gpios(",
