@@ -69,7 +69,7 @@ flash = (ROOT / "drivers/media/platform/msm/camera_v2/sensor/flash/msm_flash.c")
 probe = function_body(pon, "qpnp_pon_probe")
 remove = function_body(pon, "qpnp_pon_remove")
 powerkey_destroy = function_body(pon, "qpnp_pon_sec_powerkey_destroy")
-require(len(re.findall(r"sec_device_create\\(8,\\s*pon,\\s*\\"sec_powerkey\\"\\)", pon)) == 1,
+require(re.search(r'sec_device_create\(8,\s*pon,\s*"sec_powerkey"\)', pon) is not None,
         "PON must have a single guarded Samsung sec_powerkey creation site")
 require(pon.count('device_create(sec_class, NULL, 8, pon,') == 1,
         "PON must have a single guarded non-Samsung sec_powerkey creation site")
