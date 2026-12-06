@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Static regression checks for the A20s WCNSS and IPA/RMNET paths."""
+
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def require(condition, message):
+    if not condition:
+        print(f"FAIL: {message}", file=sys.stderr)
+        raise SystemExit(1)
+
+
+def function_body(source, name):
+    """Return one C function body while ignoring braces in comments/strings."""
+    match = re.search(r"\\b" + re.escape(name) + r"\\s*\\([^;]*?\\)\\s*\\{", source, re.S)
+    require(match is not None, f"{name}() is missing")
+    opening = source.find("{", match.start())
+    depth = 0
+    state = "code"
+    escaped = False
+    i = opening
+    while i < len(source):
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < len(source) else ""
+        if state == "line_comment":
+            if ch == "\\n":
+                state = "code"
+        elif state == "block_comment":
+            if ch == "*" and nxt == "/":
+                state = "code"
+                i += 1
+        elif state in ("string", "char"):
+            if escaped:
+                escaped = False
+            elif ch == "\\\\":
+                escaped = True
+            elif (state == "string" and ch == '"') or (state == "char" and ch == "'"):
+                state = "code"
+        else:
+            if ch == "/" and nxt == "/":
+                state = "line_comment"
+                i += 1
+            elif ch == "/" and nxt == "*":
+                state = "block_comment"
+                i += 1
+            elif ch == '"':
+                state = "string"
+            elif ch == "'":
+                state = "char"
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return source[opening + 1:i]
+        i += 1
+    raise SystemExit(f"FAIL: unterminated function body: {name}()")
+
+
+wcnss = (ROOT / "drivers/soc/qcom/wcnss/wcnss_wlan.c").read_text(encoding="utf-8")
+qmi = (ROOT / "drivers/platform/msm/ipa/ipa_v2/ipa_qmi_service.c").read_text(encoding="utf-8")
+rmnet = (ROOT / "drivers/platform/msm/ipa/ipa_v2/rmnet_ipa.c").read_text(encoding="utf-8")
+qmi_header = (ROOT / "drivers/platform/msm/ipa/ipa_v2/ipa_qmi_service.h").read_text(encoding="utf-8")
+
+# WCNSS GPIO and pinctrl state handling.
+gpio = function_body(wcnss, "wcnss_pronto_gpios_config")
+require("wcnss_pinctrl_set_state(enable)" in gpio,
+        "WCNSS must select active/sleep pinctrl state from the enable flag")
+require("if (!gpio_is_valid(gpio))" in gpio,
+        "WCNSS must validate OF GPIOs before requesting them")
+require(gpio.index("if (!gpio_is_valid(gpio))") < gpio.index("gpio_request(gpio"),
+        "WCNSS must reject invalid GPIOs before gpio_request()")
+require("else if (gpio_is_valid(gpio))" in gpio,
+        "WCNSS must not gpio_free() invalid GPIO numbers")
+
+pinctrl = function_body(wcnss, "wcnss_pinctrl_set_state")
+require("return IS_ERR(pin_state) ? PTR_ERR(pin_state) : -EINVAL;" in pinctrl,
+        "WCNSS must return an error for a NULL pinctrl state")
+
+# WCNSS character-device and probe unwind paths.
+cdev = function_body(wcnss, "wcnss_cdev_register")
+require("IS_ERR(penv->node_class)" in cdev and cdev.count("IS_ERR(dev)") == 2,
+        "WCNSS must check class_create/device_create error pointers")
+require(cdev.count("ret = cdev_add(") == 2 and cdev.count("if (ret)") >= 4,
+        "WCNSS must preserve the real cdev_add/registration error")
+probe = function_body(wcnss, "wcnss_wlan_probe")
+require("wcnss_remove_sysfs(&pdev->dev)" in probe and
+        "subsys_notif_unregister_notifier" in probe and "penv = NULL;" in probe,
+        "WCNSS probe failures must unwind notifier, sysfs, and global state")
+init = function_body(wcnss, "wcnss_wlan_init")
+require(init.count("platform_driver_register(") == 3 and
+        init.count("if (ret)") >= 4,
+        "WCNSS init must check each platform driver and PM notifier registration")
+remove = function_body(wcnss, "wcnss_wlan_remove")
+require(remove.index("subsystem_put(penv->pil)") < remove.index("wcnss_cdev_unregister"),
+        "WCNSS remove must release its PIL reference before tearing down the device")
+require("q6_ul_filter_rule_ip" not in qmi_header, "sanity: unexpected header coupling")
+
+# IPA filter replacement/deletion must use metadata for the installed rule,
+# not the mutable cache populated by the next modem request.
+require("q6_ul_filter_rule_ip[MAX_NUM_Q6_RULE]" in qmi_header and
+        "q6_ul_filter_rule_installed[MAX_NUM_Q6_RULE]" in qmi_header,
+        "IPA context is missing installed-rule deletion metadata")
+copy_rules = function_body(rmnet, "copy_ul_filter_rule_to_ipa")
+require("!rule_req || !rule_hdl || !ipa_qmi_ctx" in copy_rules,
+        "IPA rule-copy entry point must validate all pointers")
+require("num_q6_rule > MAX_NUM_Q6_RULE" in copy_rules,
+        "IPA rule-copy entry point must reject oversized lists before copying")
+require("memset(&ipa_qmi_ctx->q6_ul_filter_rule[i], 0" in copy_rules,
+        "IPA rule-copy must clear stale optional attributes")
+require("An absent optional list means" in copy_rules and
+        "Received empty UL filter list from modem" in copy_rules,
+        "IPA must preserve the valid empty-list/clear-rules request")
+
+add_rules = function_body(rmnet, "wwan_add_ul_flt_rule_to_ipa")
+require("add_ret = ipa2_add_flt_rule(" in add_rules and
+        "q6_ul_filter_rule_ip[i] =" in add_rules and
+        "q6_ul_filter_rule_installed[i] = true" in add_rules,
+        "IPA must store IP family and handle only for successfully installed rules")
+require("req->install_status = retval ? IPA_QMI_RESULT_FAILURE_V01" in add_rules,
+        "IPA modem notification must report partial hardware-install failure")
+require("if (!ipa_qmi_ctx->q6_ul_filter_rule_installed[i])" in add_rules and
+        "req->filter_index_list_len++" in add_rules,
+        "IPA modem notification must include only successfully installed rules")
+require("if (installed_count)\n\t\ta7_ul_flt_set = true;" in add_rules,
+        "partial IPA installs must remain tracked for later cleanup")
+
+del_rules = function_body(rmnet, "wwan_del_ul_flt_rule_to_ipa")
+require("q6_ul_filter_rule_installed[i]" in del_rules and
+        "param->ip = ipa_qmi_ctx->q6_ul_filter_rule_ip[i]" in del_rules,
+        "IPA deletion must use the saved IP family of each installed handle")
+require("q6_ul_filter_rule_installed[i] = false" in del_rules,
+        "IPA deletion must clear installed-state only after successful deletion")
+
+update_mux = function_body(rmnet, "wwan_update_mux_channel_prop")
+require("filter_ret" in update_mux and
+        "return filter_ret ? filter_ret : ret;" in update_mux,
+        "IPA mux update must not overwrite a filter-install failure")
+
+install_handler = function_body(qmi, "handle_install_filter_rule_req")
+require("resp.resp.result = IPA_QMI_RESULT_FAILURE_V01;" in install_handler and
+        "IPA_QMI_ERR_MALFORMED_MSG_V01" in install_handler,
+        "IPA QMI must report malformed filter lists as failures")
+require("send_rc = qmi_send_resp_from_cb(" in install_handler and
+        "return send_rc;" in install_handler and "return install_rc;" in install_handler,
+        "IPA QMI must preserve response-send and rule-install errors")
+dispatch = function_body(qmi, "ipa_a5_svc_req_cb")
+require(re.search(
+    r"case QMI_IPA_INSTALL_FILTER_RULE_REQ_V01:.*?if \\(!rc\\)\\s*rc = wwan_update_mux_channel_prop\\(\\);",
+    dispatch, re.S) is not None,
+    "IPA dispatcher must update mux properties only after a successful response/install path")
+
+print("PASS: WCNSS pinctrl, GPIO, character-device, probe, and registration error paths")
+print("PASS: IPA filter replacement, deletion metadata, partial-install reporting, and QMI errors")
