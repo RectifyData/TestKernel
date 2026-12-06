@@ -2,7 +2,7 @@ name: A20s kernel
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'fix/**']
+    branches: [main, 'fix/a20s-wcnss-network-init-20261206', 'fix/a20s-driver-regressions-20261206']
     paths:
       - 'drivers/video/fbdev/msm/mdss_dsi_panel.c'
       - 'arch/arm64/configs/a20s_eur_open_defconfig'
