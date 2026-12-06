@@ -121,6 +121,9 @@ jobs:
       - name: Verify cgroup BPF connect callback wiring
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-cgroup-preconnect.py
+      - name: Verify Android netd bind BPF path
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        run: python3 scripts/a20s/check-netd-bind-bpf.py
       - name: Verify cgroup skb socket lookup helper dispatch
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-cg-skb-socket-lookup.py
