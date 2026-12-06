@@ -959,7 +959,8 @@ static void ipa_cleanup_deregister_intf(void)
 
 int wwan_update_mux_channel_prop(void)
 {
-	int ret = 0, i;
+	int ret = 0, filter_ret = 0, i;
+
 	/* install UL filter rules */
 	if (egress_set) {
 		if (ipa_qmi_ctx &&
@@ -967,44 +968,46 @@ int wwan_update_mux_channel_prop(void)
 			IPAWANDBG("setup UL filter rules\n");
 			if (a7_ul_flt_set) {
 				IPAWANDBG("del previous UL filter rules\n");
-				/* delete rule hdlers */
-				ret = wwan_del_ul_flt_rule_to_ipa();
-				if (ret) {
-					IPAWANERR("failed to del old rules\n");
-					return -EINVAL;
+				/* delete rule handlers */
+				filter_ret = wwan_del_ul_flt_rule_to_ipa();
+				if (filter_ret) {
+					IPAWANERR("failed to del old rules: %d\n",
+						filter_ret);
+					return filter_ret;
 				}
 				IPAWANDBG("deleted old UL rules\n");
 			}
-			ret = wwan_add_ul_flt_rule_to_ipa();
+			filter_ret = wwan_add_ul_flt_rule_to_ipa();
 		}
-		if (ret)
-			IPAWANERR("failed to install UL rules\n");
+		if (filter_ret)
+			IPAWANERR("failed to install UL rules: %d\n",
+				filter_ret);
 		else
 			a7_ul_flt_set = true;
 	}
-	/* update Tx/Rx/Ext property */
+
+	/* update Tx/Rx/Ext property in IPA */
 	IPAWANDBG("update Tx/Rx/Ext property in IPA\n");
-	if (rmnet_index == 0) {
-		IPAWANDBG("no Tx/Rx/Ext property registered in IPA\n");
-		return ret;
-	}
+	if (rmnet_index == 0)
+		return filter_ret;
 
 	ipa_cleanup_deregister_intf();
 
 	for (i = 0; i < rmnet_index; i++) {
 		ret = wwan_register_to_ipa(i);
 		if (ret < 0) {
-			IPAWANERR("failed to re-regist %s, mux %d, index %d\n",
+			IPAWANERR("failed to re-register %s, mux %d, index %d\n",
 				mux_channel[i].vchannel_name,
 				mux_channel[i].mux_id,
 				i);
-			return -ENODEV;
+			return ret;
 		}
 		IPAWANERR("dev(%s) has registered to IPA\n",
-		mux_channel[i].vchannel_name);
+			mux_channel[i].vchannel_name);
 		mux_channel[i].ul_flt_reg = true;
 	}
-	return ret;
+
+	return filter_ret ? filter_ret : ret;
 }
 
 #ifdef INIT_COMPLETION
