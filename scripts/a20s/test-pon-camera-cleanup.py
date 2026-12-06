@@ -66,6 +66,8 @@ flash = (ROOT / "drivers/media/platform/msm/camera_v2/sensor/flash/msm_flash.c")
 flash_header = (ROOT / "drivers/media/platform/msm/camera_v2/sensor/flash/msm_flash.h").read_text(encoding="utf-8")
 sensor = (ROOT / "drivers/media/platform/msm/camera_v2/sensor/msm_sensor_driver.c").read_text(encoding="utf-8")
 dt_util = (ROOT / "drivers/media/platform/msm/camera_v2/sensor/io/msm_camera_dt_util.c").read_text(encoding="utf-8")
+eeprom = (ROOT / "drivers/media/platform/msm/camera_v2/sensor/eeprom/msm_eeprom.c").read_text(encoding="utf-8")
+actuator = (ROOT / "drivers/media/platform/msm/camera_v2/sensor/actuator/msm_actuator.c").read_text(encoding="utf-8")
 
 # PON: primary PMIC owns the single global Samsung sysfs device.
 pon_probe = function_body(pon, "qpnp_pon_probe")
@@ -146,6 +148,35 @@ require("torch_leds_registered" in flash_header and
         "media_entity_initialized" in flash_header and
         "subdev_registered" in flash_header,
         "flash controller must track partial initialization for safe unwind")
+
+# EEPROM allocation failures and multi-bus registration must propagate and unwind.
+eeprom_dt = function_body(eeprom, "msm_eeprom_get_dt_data")
+eeprom_init = function_body(eeprom, "msm_eeprom_init_module")
+require(re.search(
+    r"if \(!gpio_array\) \{\s*rc = -ENOMEM;\s*goto ERROR3;",
+    eeprom_dt, re.S) is not None,
+    "EEPROM GPIO-array allocation failure must not return success")
+require("goto err_platform;" in eeprom_init and "goto err_spi;" in eeprom_init and
+        "spi_unregister_driver(&msm_eeprom_spi_driver)" in eeprom_init and
+        "platform_driver_unregister(&msm_eeprom_platform_driver)" in eeprom_init,
+        "EEPROM module init must unwind platform/SPI registrations on later failure")
+
+# Actuator probe: GPIO helper returns zero on success; populated gconf means GPIOs exist.
+actuator_probe = function_body(actuator, "msm_actuator_platform_probe")
+actuator_init = function_body(actuator, "msm_actuator_init_module")
+require("if (rc < 0)" in actuator_probe and
+        "if (msm_actuator_t->gconf)" in actuator_probe and
+        "if (rc <= 0)" not in actuator_probe,
+        "actuator probe must distinguish absent optional GPIOs from GPIO parse errors")
+require("invalid CCI master" in actuator_probe and "rc = -EINVAL;" in actuator_probe,
+        "out-of-range actuator CCI master must fail with -EINVAL")
+require("media_entity_pads_init(" in actuator_probe and
+        "msm_sd_register(&msm_actuator_t->msm_sd)" in actuator_probe and
+        "media_entity_cleanup(&msm_actuator_t->msm_sd.sd.entity)" in actuator_probe,
+        "actuator media setup must check and unwind its subdevice registration")
+require("platform_driver_unregister(&msm_actuator_platform_driver)" in actuator_init and
+        "if (rc)" in actuator_init,
+        "actuator module init must unwind platform driver on I2C registration failure")
 
 # Camera GPIO parsing must reject invalid indexes and free partial allocations.
 gpio_req = function_body(dt_util, "msm_camera_get_dt_gpio_req_tbl")
