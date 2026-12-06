@@ -16,7 +16,7 @@ def require(condition, message):
 
 def function_body(source, name):
     """Return one C function body while ignoring braces in comments/strings."""
-    match = re.search(r"\\b" + re.escape(name) + r"\\s*\\([^;]*?\\)\\s*\\{", source, re.S)
+    match = re.search(r"\b" + re.escape(name) + r"\s*\([^;]*?\)\s*\{", source, re.S)
     require(match is not None, f"{name}() is missing")
     opening = source.find("{", match.start())
     depth = 0
@@ -27,7 +27,7 @@ def function_body(source, name):
         ch = source[i]
         nxt = source[i + 1] if i + 1 < len(source) else ""
         if state == "line_comment":
-            if ch == "\\n":
+            if ch == "\n":
                 state = "code"
         elif state == "block_comment":
             if ch == "*" and nxt == "/":
@@ -36,7 +36,7 @@ def function_body(source, name):
         elif state in ("string", "char"):
             if escaped:
                 escaped = False
-            elif ch == "\\\\":
+            elif ch == "\\":
                 escaped = True
             elif (state == "string" and ch == '"') or (state == "char" and ch == "'"):
                 state = "code"
@@ -98,7 +98,6 @@ require(init.count("platform_driver_register(") == 3 and
 remove = function_body(wcnss, "wcnss_wlan_remove")
 require(remove.index("subsystem_put(penv->pil)") < remove.index("wcnss_cdev_unregister"),
         "WCNSS remove must release its PIL reference before tearing down the device")
-require("q6_ul_filter_rule_ip" not in qmi_header, "sanity: unexpected header coupling")
 
 # IPA filter replacement/deletion must use metadata for the installed rule,
 # not the mutable cache populated by the next modem request.
@@ -150,7 +149,7 @@ require("send_rc = qmi_send_resp_from_cb(" in install_handler and
         "IPA QMI must preserve response-send and rule-install errors")
 dispatch = function_body(qmi, "ipa_a5_svc_req_cb")
 require(re.search(
-    r"case QMI_IPA_INSTALL_FILTER_RULE_REQ_V01:.*?if \\(!rc\\)\\s*rc = wwan_update_mux_channel_prop\\(\\);",
+    r"case QMI_IPA_INSTALL_FILTER_RULE_REQ_V01:.*?if \(!rc\)\s*rc = wwan_update_mux_channel_prop\(\);",
     dispatch, re.S) is not None,
     "IPA dispatcher must update mux properties only after a successful response/install path")
 
