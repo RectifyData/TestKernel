@@ -635,8 +635,9 @@ success:
 static int wwan_add_ul_flt_rule_to_ipa(void)
 {
 	u32 pyld_sz;
-	int i, retval = 0;
+	int i, retval = 0, add_ret;
 	int num_v4_rule = 0, num_v6_rule = 0;
+	int installed_count = 0;
 	struct ipa_ioc_add_flt_rule *param;
 	struct ipa_flt_rule_add flt_rule_entry;
 	struct ipa_fltr_installed_notif_req_msg_v01 *req;
@@ -669,6 +670,7 @@ static int wwan_add_ul_flt_rule_to_ipa(void)
 
 	mutex_lock(&ipa_qmi_lock);
 	for (i = 0; i < num_q6_rule; i++) {
+		ipa_qmi_ctx->q6_ul_filter_rule_installed[i] = false;
 		param->ip = ipa_qmi_ctx->q6_ul_filter_rule[i].ip;
 		memset(&flt_rule_entry, 0, sizeof(struct ipa_flt_rule_add));
 		flt_rule_entry.at_rear = true;
@@ -678,7 +680,6 @@ static int wwan_add_ul_flt_rule_to_ipa(void)
 		= ipa_qmi_ctx->q6_ul_filter_rule[i].rt_tbl_idx;
 		flt_rule_entry.rule.retain_hdr = true;
 
-		/* debug rt-hdl*/
 		IPAWANDBG("install-IPA index(%d),rt-tbl:(%d)\n",
 			i, flt_rule_entry.rule.rt_tbl_idx);
 		flt_rule_entry.rule.eq_attrib_type = true;
@@ -687,42 +688,66 @@ static int wwan_add_ul_flt_rule_to_ipa(void)
 			sizeof(struct ipa_ipfltri_rule_eq));
 		memcpy(&(param->rules[0]), &flt_rule_entry,
 			sizeof(struct ipa_flt_rule_add));
-		if (ipa2_add_flt_rule((struct ipa_ioc_add_flt_rule *)param)) {
-			retval = -EFAULT;
-			IPAWANERR("add A7 UL filter rule(%d) failed\n", i);
-		} else {
-			/* store the rule handler */
-			ipa_qmi_ctx->q6_ul_filter_rule_hdl[i] =
-				param->rules[0].flt_rule_hdl;
+
+		add_ret = ipa2_add_flt_rule((struct ipa_ioc_add_flt_rule *)param);
+		if (add_ret) {
+			if (!retval)
+				retval = add_ret;
+			IPAWANERR("add A7 UL filter rule(%d) failed: %d\n",
+				i, add_ret);
+			continue;
 		}
+
+		/* Keep deletion metadata independent of the next request cache. */
+		ipa_qmi_ctx->q6_ul_filter_rule_hdl[i] =
+			param->rules[0].flt_rule_hdl;
+		ipa_qmi_ctx->q6_ul_filter_rule_ip[i] =
+			ipa_qmi_ctx->q6_ul_filter_rule[i].ip;
+		ipa_qmi_ctx->q6_ul_filter_rule_installed[i] = true;
+		installed_count++;
 	}
 	mutex_unlock(&ipa_qmi_lock);
 
-	/* send ipa_fltr_installed_notif_req_msg_v01 to Q6*/
+	/* Report only installed rules, with indices in the original per-IP list. */
 	req->source_pipe_index =
 		ipa2_get_ep_mapping(IPA_CLIENT_APPS_LAN_WAN_PROD);
-	req->install_status = IPA_QMI_RESULT_SUCCESS_V01;
-	req->filter_index_list_len = num_q6_rule;
+	req->install_status = retval ? IPA_QMI_RESULT_FAILURE_V01 :
+		IPA_QMI_RESULT_SUCCESS_V01;
+	req->filter_index_list_len = 0;
+
 	mutex_lock(&ipa_qmi_lock);
 	for (i = 0; i < num_q6_rule; i++) {
-		if (ipa_qmi_ctx->q6_ul_filter_rule[i].ip == IPA_IP_v4) {
-			req->filter_index_list[i].filter_index = num_v4_rule;
-			num_v4_rule++;
-		} else {
-			req->filter_index_list[i].filter_index = num_v6_rule;
-			num_v6_rule++;
-		}
-		req->filter_index_list[i].filter_handle =
-			ipa_qmi_ctx->q6_ul_filter_rule[i].filter_hdl;
+		u32 filter_index;
+
+		if (ipa_qmi_ctx->q6_ul_filter_rule[i].ip == IPA_IP_v4)
+			filter_index = num_v4_rule++;
+		else
+			filter_index = num_v6_rule++;
+
+		if (!ipa_qmi_ctx->q6_ul_filter_rule_installed[i])
+			continue;
+
+		req->filter_index_list[req->filter_index_list_len].filter_index =
+			filter_index;
+		req->filter_index_list[req->filter_index_list_len].filter_handle =
+			ipa_qmi_ctx->q6_ul_filter_rule_hdl[i];
+		req->filter_index_list_len++;
 	}
 	mutex_unlock(&ipa_qmi_lock);
+
 	if (qmi_filter_notify_send(req)) {
-		IPAWANDBG("add filter rule index on A7-RX failed\n");
-		retval = -EFAULT;
+		IPAWANERR("add filter rule index notification to Q6 failed\n");
+		if (!retval)
+			retval = -EFAULT;
 	}
+
 	old_num_q6_rule = num_q6_rule;
-	IPAWANDBG("add (%d) filter rule index on A7-RX\n",
-			old_num_q6_rule);
+	/* A partial install must remain visible to the next update/delete pass. */
+	if (installed_count)
+		a7_ul_flt_set = true;
+
+	IPAWANDBG("installed (%d/%d) UL rules and notified Q6\n",
+		installed_count, old_num_q6_rule);
 	kfree(param);
 	kfree(req);
 	return retval;
