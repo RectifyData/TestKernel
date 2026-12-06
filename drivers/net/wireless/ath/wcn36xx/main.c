@@ -1210,8 +1210,7 @@ static struct platform_driver wcn36xx_driver = {
 
 static int __init wcn36xx_init(void)
 {
-	platform_driver_register(&wcn36xx_driver);
-	return 0;
+	return platform_driver_register(&wcn36xx_driver);
 }
 module_init(wcn36xx_init);
 

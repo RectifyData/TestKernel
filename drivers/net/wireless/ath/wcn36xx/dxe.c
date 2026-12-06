@@ -285,10 +285,18 @@ static int wcn36xx_dxe_fill_skb(struct device *dev, struct wcn36xx_dxe_ctl *ctl)
 					 skb_tail_pointer(skb),
 					 WCN36XX_PKT_SIZE,
 					 DMA_FROM_DEVICE);
+	if (dma_mapping_error(dev, dxe->dst_addr_l)) {
+		kfree_skb(skb);
+		dxe->dst_addr_l = 0;
+		return -EIO;
+	}
 	ctl->skb = skb;
 
 	return 0;
 }
+
+static void wcn36xx_dxe_ch_free_skbs(struct wcn36xx *wcn,
+					     struct wcn36xx_dxe_ch *wcn_ch);
 
 static int wcn36xx_dxe_ch_alloc_skb(struct wcn36xx *wcn,
 				    struct wcn36xx_dxe_ch *wcn_ch)
@@ -299,7 +307,12 @@ static int wcn36xx_dxe_ch_alloc_skb(struct wcn36xx *wcn,
 	cur_ctl = wcn_ch->head_blk_ctl;
 
 	for (i = 0; i < wcn_ch->desc_num; i++) {
-		wcn36xx_dxe_fill_skb(wcn->dev, cur_ctl);
+		int ret = wcn36xx_dxe_fill_skb(wcn->dev, cur_ctl);
+
+		if (ret) {
+			wcn36xx_dxe_ch_free_skbs(wcn, wcn_ch);
+			return ret;
+		}
 		cur_ctl = cur_ctl->next;
 	}
 
@@ -313,7 +326,11 @@ static void wcn36xx_dxe_ch_free_skbs(struct wcn36xx *wcn,
 	int i;
 
 	for (i = 0; i < wcn_ch->desc_num; i++) {
+		if (cur->skb)
+			dma_unmap_single(wcn->dev, cur->desc->dst_addr_l,
+					 WCN36XX_PKT_SIZE, DMA_FROM_DEVICE);
 		kfree_skb(cur->skb);
+		cur->skb = NULL;
 		cur = cur->next;
 	}
 }
@@ -457,10 +474,17 @@ static int wcn36xx_dxe_request_irqs(struct wcn36xx *wcn)
 		goto out_txirq;
 	}
 
-	enable_irq_wake(wcn->rx_irq);
+	ret = enable_irq_wake(wcn->rx_irq);
+	if (ret) {
+		wcn36xx_err("failed to enable rx irq wake\n");
+		goto out_rxirq;
+	}
+	wcn->rx_irq_wake_enabled = true;
 
 	return 0;
 
+out_rxirq:
+	free_irq(wcn->rx_irq, wcn);
 out_txirq:
 	free_irq(wcn->tx_irq, wcn);
 out_err:
@@ -820,6 +844,10 @@ out_err:
 
 void wcn36xx_dxe_deinit(struct wcn36xx *wcn)
 {
+	if (wcn->rx_irq_wake_enabled) {
+		disable_irq_wake(wcn->rx_irq);
+		wcn->rx_irq_wake_enabled = false;
+	}
 	free_irq(wcn->tx_irq, wcn);
 	free_irq(wcn->rx_irq, wcn);
 

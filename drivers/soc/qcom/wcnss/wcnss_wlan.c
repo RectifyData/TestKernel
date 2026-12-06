@@ -675,7 +675,7 @@ int wcnss_get_dual_band_capability_info(struct platform_device *pdev)
 
 	penv->pronto_qfuse = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(penv->pronto_qfuse))
-		return -ENOMEM;
+		return PTR_ERR(penv->pronto_qfuse);
 
 	reg = readl_relaxed(penv->pronto_qfuse +
 			PRONTO_QFUSE_DUAL_BAND_OFFSET);
@@ -1482,10 +1482,11 @@ gpio_probe:
 	return rc;
 
 fail:
-	for (j = WCNSS_WLAN_NUM_GPIOS - 1; j >= 0; j--) {
-		int gpio = of_get_gpio(pdev->dev.of_node, i);
+	for (j = i - 1; j >= 0; j--) {
+		int gpio = of_get_gpio(pdev->dev.of_node, j);
 
-		gpio_free(gpio);
+		if (gpio_is_valid(gpio))
+			gpio_free(gpio);
 	}
 	return rc;
 }
@@ -2915,8 +2916,9 @@ wcnss_trigger_config(struct platform_device *pdev)
 			devm_ioremap_resource(&pdev->dev, res);
 	}
 
-	if (!penv->msm_wcnss_base) {
-		ret = -ENOMEM;
+	if (IS_ERR(penv->msm_wcnss_base)) {
+		ret = PTR_ERR(penv->msm_wcnss_base);
+		penv->msm_wcnss_base = NULL;
 		wcnss_log(ERR, "%s: ioremap wcnss physical failed\n", __func__);
 		goto fail_ioremap;
 	}
@@ -2935,8 +2937,9 @@ wcnss_trigger_config(struct platform_device *pdev)
 		penv->riva_ccu_base =
 			devm_ioremap_resource(&pdev->dev, res);
 
-		if (!penv->riva_ccu_base) {
-			ret = -ENOMEM;
+		if (IS_ERR(penv->riva_ccu_base)) {
+			ret = PTR_ERR(penv->riva_ccu_base);
+			penv->riva_ccu_base = NULL;
 			wcnss_log(ERR, "%s: ioremap riva ccu physical failed\n",
 			       __func__);
 			goto fail_ioremap;
@@ -2954,8 +2957,9 @@ wcnss_trigger_config(struct platform_device *pdev)
 		penv->pronto_a2xb_base =
 			devm_ioremap_resource(&pdev->dev, res);
 
-		if (!penv->pronto_a2xb_base) {
-			ret = -ENOMEM;
+		if (IS_ERR(penv->pronto_a2xb_base)) {
+			ret = PTR_ERR(penv->pronto_a2xb_base);
+			penv->pronto_a2xb_base = NULL;
 			wcnss_log(ERR,
 			"%s: ioremap pronto a2xb physical failed\n", __func__);
 			goto fail_ioremap;
@@ -2973,8 +2977,9 @@ wcnss_trigger_config(struct platform_device *pdev)
 		penv->pronto_ccpu_base =
 			devm_ioremap_resource(&pdev->dev, res);
 
-		if (!penv->pronto_ccpu_base) {
-			ret = -ENOMEM;
+		if (IS_ERR(penv->pronto_ccpu_base)) {
+			ret = PTR_ERR(penv->pronto_ccpu_base);
+			penv->pronto_ccpu_base = NULL;
 			wcnss_log(ERR,
 			"%s: ioremap pronto ccpu physical failed\n", __func__);
 			goto fail_ioremap;
@@ -3009,10 +3014,11 @@ wcnss_trigger_config(struct platform_device *pdev)
 		penv->pronto_saw2_base =
 			devm_ioremap_resource(&pdev->dev, res);
 
-		if (!penv->pronto_saw2_base) {
+		if (IS_ERR(penv->pronto_saw2_base)) {
+			ret = PTR_ERR(penv->pronto_saw2_base);
+			penv->pronto_saw2_base = NULL;
 			wcnss_log(ERR,
 			"%s: ioremap wcnss physical(saw2) failed\n", __func__);
-			ret = -ENOMEM;
 			goto fail_ioremap2;
 		}
 
@@ -3037,8 +3043,9 @@ wcnss_trigger_config(struct platform_device *pdev)
 		penv->wlan_tx_phy_aborts =
 			devm_ioremap_resource(&pdev->dev, res);
 
-		if (!penv->wlan_tx_phy_aborts) {
-			ret = -ENOMEM;
+		if (IS_ERR(penv->wlan_tx_phy_aborts)) {
+			ret = PTR_ERR(penv->wlan_tx_phy_aborts);
+			penv->wlan_tx_phy_aborts = NULL;
 			wcnss_log(ERR, "%s: ioremap wlan TX PHY failed\n",
 				  __func__);
 			goto fail_ioremap2;
@@ -3056,8 +3063,9 @@ wcnss_trigger_config(struct platform_device *pdev)
 		penv->wlan_brdg_err_source =
 			devm_ioremap_resource(&pdev->dev, res);
 
-		if (!penv->wlan_brdg_err_source) {
-			ret = -ENOMEM;
+		if (IS_ERR(penv->wlan_brdg_err_source)) {
+			ret = PTR_ERR(penv->wlan_brdg_err_source);
+			penv->wlan_brdg_err_source = NULL;
 			wcnss_log(ERR, "%s: ioremap wlan BRDG ERR failed\n",
 				  __func__);
 			goto fail_ioremap2;
@@ -3075,8 +3083,9 @@ wcnss_trigger_config(struct platform_device *pdev)
 		penv->wlan_tx_status =
 			devm_ioremap_resource(&pdev->dev, res);
 
-		if (!penv->wlan_tx_status) {
-			ret = -ENOMEM;
+		if (IS_ERR(penv->wlan_tx_status)) {
+			ret = PTR_ERR(penv->wlan_tx_status);
+			penv->wlan_tx_status = NULL;
 			wcnss_log(ERR, "%s: ioremap wlan TX STATUS failed\n",
 				   __func__);
 			goto fail_ioremap2;
@@ -3094,8 +3103,9 @@ wcnss_trigger_config(struct platform_device *pdev)
 		penv->alarms_txctl =
 			devm_ioremap_resource(&pdev->dev, res);
 
-		if (!penv->alarms_txctl) {
-			ret = -ENOMEM;
+		if (IS_ERR(penv->alarms_txctl)) {
+			ret = PTR_ERR(penv->alarms_txctl);
+			penv->alarms_txctl = NULL;
 			wcnss_log(ERR,
 			"%s: ioremap alarms TXCTL failed\n", __func__);
 			goto fail_ioremap2;
@@ -3113,8 +3123,9 @@ wcnss_trigger_config(struct platform_device *pdev)
 		penv->alarms_tactl =
 			devm_ioremap_resource(&pdev->dev, res);
 
-		if (!penv->alarms_tactl) {
-			ret = -ENOMEM;
+		if (IS_ERR(penv->alarms_tactl)) {
+			ret = PTR_ERR(penv->alarms_tactl);
+			penv->alarms_tactl = NULL;
 			wcnss_log(ERR,
 			"%s: ioremap alarms TACTL failed\n", __func__);
 			goto fail_ioremap2;
@@ -3132,8 +3143,9 @@ wcnss_trigger_config(struct platform_device *pdev)
 		penv->pronto_mcu_base =
 			devm_ioremap_resource(&pdev->dev, res);
 
-		if (!penv->pronto_mcu_base) {
-			ret = -ENOMEM;
+		if (IS_ERR(penv->pronto_mcu_base)) {
+			ret = PTR_ERR(penv->pronto_mcu_base);
+			penv->pronto_mcu_base = NULL;
 			wcnss_log(ERR,
 			"%s: ioremap pronto mcu physical failed\n", __func__);
 			goto fail_ioremap2;
@@ -3244,7 +3256,7 @@ void wcnss_snoc_vote(bool clk_chk_en)
 {
 	int rc;
 
-	if (!penv->snoc_wcnss) {
+	if (!penv || !penv->snoc_wcnss) {
 		wcnss_log(ERR, "%s: couldn't get clk snoc_wcnss\n", __func__);
 		return;
 	}
@@ -3458,8 +3470,8 @@ static int wcnss_notif_cb(struct notifier_block *this, unsigned long code,
 	struct notif_data *data = (struct notif_data *)ss_handle;
 	int ret, xo_mode;
 
-	if (!(code >= SUBSYS_NOTIF_MIN_INDEX) &&
-	    (code <= SUBSYS_NOTIF_MAX_INDEX)) {
+	if (code < SUBSYS_NOTIF_MIN_INDEX ||
+	    code > SUBSYS_NOTIF_MAX_INDEX) {
 		wcnss_log(DBG, "%s: Invaild subsystem notification code: %lu\n",
 			  __func__, code);
 		return NOTIFY_DONE;
