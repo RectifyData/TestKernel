@@ -1,43 +1,156 @@
 #!/usr/bin/env python3
-"""Guard FT8006P DSI/touch reset GPIO ownership on all error paths."""
+"""Guard panel reset GPIO ownership and rollback on DSI error paths."""
 
 from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
-source = (ROOT / "drivers/video/fbdev/msm/mdss_dsi_panel.c").read_text(
+panel = (ROOT / "drivers/video/fbdev/msm/mdss_dsi_panel.c").read_text(
+    encoding="utf-8"
+)
+core = (ROOT / "drivers/video/fbdev/msm/mdss_dsi.c").read_text(
+    encoding="utf-8"
+)
+header = (ROOT / "drivers/video/fbdev/msm/mdss_dsi.h").read_text(
     encoding="utf-8"
 )
 
-match = re.search(
-    r"int mdss_dsi_ft_panel_reset\s*\([^)]*\)\s*\{(?P<body>.*?)"
-    r"\n\}\s*\n//-bug 600732",
-    source,
-    re.S,
-)
-if not match:
-    raise SystemExit("FAIL: cannot locate mdss_dsi_ft_panel_reset()")
 
-body = match.group("body")
+def between(source, start, end):
+    first = source.find(start)
+    if first < 0:
+        raise SystemExit("FAIL: cannot locate " + start)
+    last = source.find(end, first + len(start))
+    if last < 0:
+        raise SystemExit("FAIL: cannot locate boundary after " + start)
+    return source[first:last]
+
+
+ft = between(
+    panel,
+    "int mdss_dsi_ft_panel_reset(",
+    "\n}\n\n//-bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p",
+)
+generic = between(
+    panel,
+    "int mdss_dsi_panel_reset(",
+    "\n}\n\n//+bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p",
+)
+request = between(
+    panel,
+    "static int mdss_dsi_request_gpios(",
+    "int mdss_dsi_panel_reset(",
+)
+release = between(
+    panel,
+    "static void mdss_dsi_release_panel_gpios(",
+    "static int mdss_dsi_request_gpios(",
+)
+vdd_off = between(
+    panel,
+    "int mdss_dsi_panel_vdd_gpio_off(",
+    "static void mdss_dsi_release_panel_gpios(",
+)
+power_off = between(
+    core,
+    "static int mdss_dsi_panel_power_off(",
+    "static int mdss_dsi_panel_power_on(",
+)
+power_on = between(
+    core,
+    "static int mdss_dsi_panel_power_on(",
+    "static int mdss_dsi_panel_power_lp(",
+)
+
 checks = {
-    "tracks display-reset GPIO ownership": "rst_gpio_requested = true;" in body,
-    "tracks touch-reset GPIO ownership": "tp_rst_gpio_requested = true;" in body,
-    "enable failures converge on cleanup": "goto enable_error;" in body,
-    "enable cleanup releases touch reset": re.search(
+    # FT8006P reset ownership.
+    "FT reset tracks display GPIO ownership": "rst_gpio_requested = true;" in ft,
+    "FT reset tracks touch GPIO ownership": "tp_rst_gpio_requested = true;" in ft,
+    "FT enable failures converge on cleanup": "goto enable_error;" in ft,
+    "FT enable cleanup releases touch reset": re.search(
         r"enable_error:.*?if \(tp_rst_gpio_requested\).*?gpio_free\(ctrl_pdata->wt_tp_rst_gpio\)",
-        body, re.S) is not None,
-    "enable cleanup releases display reset": re.search(
+        ft, re.S) is not None,
+    "FT enable cleanup releases display reset": re.search(
         r"enable_error:.*?if \(rst_gpio_requested\).*?gpio_free\(ctrl_pdata->rst_gpio\)",
-        body, re.S) is not None,
-    "disable failures converge on cleanup": "goto disable_error;" in body,
-    "disable cleanup releases display reset": re.search(
+        ft, re.S) is not None,
+    "FT disable failures converge on cleanup": "goto disable_error;" in ft,
+    "FT disable cleanup releases display reset": re.search(
         r"disable_error:.*?gpio_free\(ctrl_pdata->rst_gpio\)",
-        body, re.S) is not None,
-    "successful enable retains display reset ownership": re.search(
+        ft, re.S) is not None,
+    "FT successful enable retains display reset ownership": re.search(
         r"/\* Keep the display reset GPIO requested while the panel is on\. \*/\s*return 0;",
-        body) is not None,
+        ft) is not None,
+
+    # Generic panel reset ownership and error unwind.
+    "controller tracks panel GPIO ownership": (
+        "bool panel_reset_gpios_requested;" in header
+        and "bool intf_mux_gpio_requested;" in header
+    ),
+    "external supply request is tracked": (
+        "ctrl_pdata->vdd_ext_gpio_requested = true;" in request
+    ),
+    "successful request records complete GPIO ownership": (
+        "ctrl_pdata->panel_reset_gpios_requested = true;" in request
+    ),
+    "generic reset request failures roll back VDD": (
+        "mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true);" in generic
+    ),
+    "generic reset direction failures use a cleanup label": (
+        "goto enable_error;" in generic and "enable_error:" in generic
+    ),
+    "generic reset error cleanup releases acquired GPIOs": (
+        "mdss_dsi_release_panel_gpios(ctrl_pdata, true);" in generic
+    ),
+    "generic cleanup releases backlight, display and reset GPIOs": all(
+        token in release for token in (
+            "gpio_free(ctrl_pdata->bklt_en_gpio)",
+            "gpio_free(ctrl_pdata->disp_en_gpio)",
+            "gpio_free(ctrl_pdata->rst_gpio)",
+        )
+    ),
+    "generic cleanup releases mode GPIO": (
+        "gpio_free(ctrl_pdata->mode_gpio)" in release
+    ),
+    "generic cleanup powers down and releases VDD safely": (
+        "mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true)" in release
+        and "ctrl_pdata->panel_reset_gpios_requested = false;" in release
+    ),
+    "generic disable is guarded by successful ownership": (
+        "if (ctrl_pdata->panel_reset_gpios_requested)" in generic
+    ),
+    "external mux errors release their request": (
+        "ctrl_pdata->intf_mux_gpio_requested = false;" in generic
+        and "gpio_free(ctrl_pdata->intf_mux_gpio);" in generic
+    ),
+    "shared VDD helper drives low before release": (
+        "gpio_direction_output(ctrl_pdata->vdd_ext_gpio, 0)" in vdd_off
+        and "gpio_free(ctrl_pdata->vdd_ext_gpio);" in vdd_off
+        and "ctrl_pdata->vdd_ext_gpio_requested = false;" in vdd_off
+    ),
+
+    # Full power transition rollback.
+    "power-off uses shared VDD shutdown helper": (
+        "vdd_rc = mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true);" in power_off
+    ),
+    "power-off preserves VDD shutdown failures": (
+        "ret = vdd_rc;" in power_off
+    ),
+    "power-on aborts when external supply GPIO setup fails": (
+        "unable to set dir for vdd gpio" in power_on
+        and power_on.find("unable to set dir for vdd gpio")
+        < power_on.find("msm_mdss_enable_vreg(")
+    ),
+    "power-on rolls back VDD on regulator failure": (
+        power_on.count("mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true)") >= 2
+    ),
+    "power-on failure rolls back panel regulators": (
+        "failed to roll back panel regulators" in power_on
+        and "ctrl_pdata->panel_power_data.num_vreg, 0);" in power_on
+    ),
 }
+
 for label, ok in checks.items():
     print(("PASS: " if ok else "FAIL: ") + label)
 if not all(checks.values()):
     raise SystemExit(1)
+print("MDSS panel GPIO lifecycle regression checks passed.")

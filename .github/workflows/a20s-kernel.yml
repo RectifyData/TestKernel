@@ -9,6 +9,8 @@ on:
       - 'drivers/input/misc/qpnp-power-on.c'
       - 'drivers/input/touchscreen/focaltech_touch_n9/**'
       - 'drivers/video/fbdev/msm/mdss_dsi_panel.c'
+      - 'drivers/video/fbdev/msm/mdss_dsi.c'
+      - 'drivers/video/fbdev/msm/mdss_dsi.h'
       - 'drivers/media/platform/msm/camera_v2/sensor/**'
       - 'arch/arm64/kernel/*_emu.c'
       - 'arch/arm64/kernel/traps.c'

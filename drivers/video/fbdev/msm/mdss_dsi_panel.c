@@ -367,6 +367,69 @@ static bool mdss_dsi_panel_get_idle_mode(struct mdss_panel_data *pdata)
 	return ctrl->idle;
 }
 
+int mdss_dsi_panel_vdd_gpio_off(struct mdss_dsi_ctrl_pdata *ctrl_pdata,
+				bool release)
+{
+	int rc;
+
+	if (!gpio_is_valid(ctrl_pdata->vdd_ext_gpio))
+		return 0;
+
+	rc = gpio_direction_output(ctrl_pdata->vdd_ext_gpio, 0);
+	if (rc) {
+		pr_err("%s: unable to set dir for vdd gpio, rc=%d\n",
+			__func__, rc);
+		return rc;
+	}
+
+	if (release && ctrl_pdata->vdd_ext_gpio_requested) {
+		gpio_free(ctrl_pdata->vdd_ext_gpio);
+		ctrl_pdata->vdd_ext_gpio_requested = false;
+	}
+
+	return 0;
+}
+
+static void mdss_dsi_release_panel_gpios(
+		struct mdss_dsi_ctrl_pdata *ctrl_pdata, bool release_vdd)
+{
+	struct mdss_panel_info *pinfo = &ctrl_pdata->panel_data.panel_info;
+
+	if (gpio_is_valid(ctrl_pdata->bklt_en_gpio)) {
+		gpio_set_value(ctrl_pdata->bklt_en_gpio,
+			ctrl_pdata->bklt_en_gpio_invert ? 1 : 0);
+		gpio_free(ctrl_pdata->bklt_en_gpio);
+	}
+
+	if (gpio_is_valid(ctrl_pdata->disp_en_gpio)) {
+		gpio_set_value(ctrl_pdata->disp_en_gpio, 0);
+		usleep_range(100, 110);
+		gpio_free(ctrl_pdata->disp_en_gpio);
+	}
+
+	if (gpio_is_valid(ctrl_pdata->rst_gpio)) {
+		if ((strncmp(pinfo->panel_name, "ili9881h",
+			     strlen("ili9881h")) == 0) ||
+		    (strncmp(pinfo->panel_name, "ili9882n",
+			     strlen("ili9882n")) == 0) ||
+		    (strncmp(pinfo->panel_name, "nt36525b",
+			     strlen("nt36525b")) == 0))
+			pr_debug("%s: preserve reset level for panel %s\n",
+				 __func__, pinfo->panel_name);
+		else
+			gpio_set_value(ctrl_pdata->rst_gpio, 0);
+		gpio_free(ctrl_pdata->rst_gpio);
+	}
+
+	if (gpio_is_valid(ctrl_pdata->mode_gpio))
+		gpio_free(ctrl_pdata->mode_gpio);
+
+	if (release_vdd)
+		mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true);
+
+	ctrl_pdata->panel_reset_gpios_requested = false;
+}
+
 static int mdss_dsi_request_gpios(struct mdss_dsi_ctrl_pdata *ctrl_pdata)
 {
 	int rc = 0;
@@ -403,6 +466,7 @@ static int mdss_dsi_request_gpios(struct mdss_dsi_ctrl_pdata *ctrl_pdata)
 				rc);
 			goto vdd_en_gpio_err;
 		}
+		ctrl_pdata->vdd_ext_gpio_requested = true;
 	}
 	if (gpio_is_valid(ctrl_pdata->mode_gpio)) {
 		rc = gpio_request(ctrl_pdata->mode_gpio, "panel_mode");
@@ -412,11 +476,17 @@ static int mdss_dsi_request_gpios(struct mdss_dsi_ctrl_pdata *ctrl_pdata)
 			goto mode_gpio_err;
 		}
 	}
+	ctrl_pdata->panel_reset_gpios_requested = true;
 	return rc;
 
 mode_gpio_err:
-	if (gpio_is_valid(ctrl_pdata->vdd_ext_gpio))
-		gpio_free(ctrl_pdata->vdd_ext_gpio);
+	/*
+	 * The caller owns the final rollback: it must drive the external
+	 * supply low before freeing a successfully requested VDD GPIO.
+	 */
+vdd_en_gpio_err:
+	if (gpio_is_valid(ctrl_pdata->bklt_en_gpio))
+		gpio_free(ctrl_pdata->bklt_en_gpio);
 vdd_en_gpio_err:
 	if (gpio_is_valid(ctrl_pdata->bklt_en_gpio))
 		gpio_free(ctrl_pdata->bklt_en_gpio);
@@ -442,54 +512,59 @@ int mdss_dsi_panel_reset(struct mdss_panel_data *pdata, int enable)
 
 	ctrl_pdata = container_of(pdata, struct mdss_dsi_ctrl_pdata,
 				panel_data);
+	pinfo = &ctrl_pdata->panel_data.panel_info;
 
-	pinfo = &(ctrl_pdata->panel_data.panel_info);
-
-	/* need to configure intf mux only for external interface */
+	/* Configure the interface mux only for an external interface. */
 	if (pinfo->is_dba_panel) {
-		if (enable) {
-			if (gpio_is_valid(ctrl_pdata->intf_mux_gpio)) {
-				rc = gpio_request(ctrl_pdata->intf_mux_gpio,
-						"intf_mux");
-				if (rc) {
-					pr_err("request mux gpio failed, rc=%d\n",
-									rc);
-					return rc;
+		if (gpio_is_valid(ctrl_pdata->intf_mux_gpio)) {
+			if (enable) {
+				if (!ctrl_pdata->intf_mux_gpio_requested) {
+					rc = gpio_request(ctrl_pdata->intf_mux_gpio,
+							  "intf_mux");
+					if (rc) {
+						pr_err("request mux gpio failed, rc=%d\n",
+							rc);
+						mdss_dsi_panel_vdd_gpio_off(
+							ctrl_pdata, true);
+						return rc;
+					}
+					ctrl_pdata->intf_mux_gpio_requested = true;
 				}
+
 				rc = gpio_direction_output(
 					ctrl_pdata->intf_mux_gpio, 0);
 				if (rc) {
 					pr_err("%s: unable to set dir for intf mux gpio\n",
-								__func__);
-					goto exit;
+						__func__);
+					gpio_free(ctrl_pdata->intf_mux_gpio);
+					ctrl_pdata->intf_mux_gpio_requested = false;
+					mdss_dsi_panel_vdd_gpio_off(
+						ctrl_pdata, true);
+					return rc;
 				}
 				gpio_set_value(ctrl_pdata->intf_mux_gpio, 0);
-			} else {
-				pr_debug("%s:%d, intf mux gpio not specified\n",
-							__func__, __LINE__);
-			}
-		} else {
-			if (gpio_is_valid(ctrl_pdata->intf_mux_gpio))
+			} else if (ctrl_pdata->intf_mux_gpio_requested) {
 				gpio_free(ctrl_pdata->intf_mux_gpio);
+				ctrl_pdata->intf_mux_gpio_requested = false;
+			}
 		}
 	}
 
 	if ((mdss_dsi_is_right_ctrl(ctrl_pdata) &&
-		mdss_dsi_is_hw_config_split(ctrl_pdata->shared_data)) ||
-			pinfo->is_dba_panel) {
+	     mdss_dsi_is_hw_config_split(ctrl_pdata->shared_data)) ||
+	    pinfo->is_dba_panel) {
 		pr_debug("%s:%d, right ctrl gpio configuration not needed\n",
 			__func__, __LINE__);
 		return rc;
 	}
 
-	if (!gpio_is_valid(ctrl_pdata->disp_en_gpio)) {
-		pr_debug("%s:%d, reset line not configured\n",
-			   __func__, __LINE__);
-	}
+	if (!gpio_is_valid(ctrl_pdata->disp_en_gpio))
+		pr_debug("%s:%d, display enable gpio not configured\n",
+			 __func__, __LINE__);
 
 	if (!gpio_is_valid(ctrl_pdata->rst_gpio)) {
 		pr_debug("%s:%d, reset line not configured\n",
-			   __func__, __LINE__);
+			__func__, __LINE__);
 		return rc;
 	}
 
@@ -501,11 +576,20 @@ int mdss_dsi_panel_reset(struct mdss_panel_data *pdata, int enable)
 	pr_debug("%s: enable = %d\n", __func__, enable);
 
 	if (enable) {
-		rc = mdss_dsi_request_gpios(ctrl_pdata);
-		if (rc) {
-			pr_err("gpio request failed\n");
-			return rc;
+		/*
+		 * Retain ownership across repeated reset callbacks. In
+		 * particular, LP11 initialisation and panel power-on can
+		 * reach this function through separate paths.
+		 */
+		if (!ctrl_pdata->panel_reset_gpios_requested) {
+			rc = mdss_dsi_request_gpios(ctrl_pdata);
+			if (rc) {
+				pr_err("gpio request failed, rc=%d\n", rc);
+				mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true);
+				return rc;
+			}
 		}
+
 		if (!pinfo->cont_splash_enabled) {
 			if (gpio_is_valid(ctrl_pdata->disp_en_gpio)) {
 				rc = gpio_direction_output(
@@ -513,32 +597,31 @@ int mdss_dsi_panel_reset(struct mdss_panel_data *pdata, int enable)
 				if (rc) {
 					pr_err("%s: unable to set dir for en gpio\n",
 						__func__);
-					goto exit;
+					goto enable_error;
 				}
-				gpio_set_value((ctrl_pdata->disp_en_gpio), 1);
+				gpio_set_value(ctrl_pdata->disp_en_gpio, 1);
 				usleep_range(100, 110);
 			}
 
-			if (pdata->panel_info.rst_seq_len) {
+			if (pinfo->rst_seq_len) {
 				rc = gpio_direction_output(ctrl_pdata->rst_gpio,
-					pdata->panel_info.rst_seq[0]);
+							   pinfo->rst_seq[0]);
 				if (rc) {
 					pr_err("%s: unable to set dir for rst gpio\n",
 						__func__);
-					goto exit;
+					goto enable_error;
 				}
 			}
 
-			for (i = 0; i < pdata->panel_info.rst_seq_len; ++i) {
-				gpio_set_value((ctrl_pdata->rst_gpio),
-					pdata->panel_info.rst_seq[i]);
-				if (pdata->panel_info.rst_seq[++i])
-					usleep_range((pinfo->rst_seq[i] * 1000),
-					(pinfo->rst_seq[i] * 1000) + 10);
+			for (i = 0; i < pinfo->rst_seq_len; ++i) {
+				gpio_set_value(ctrl_pdata->rst_gpio,
+					       pinfo->rst_seq[i]);
+				if (pinfo->rst_seq[++i])
+					usleep_range(pinfo->rst_seq[i] * 1000,
+						     pinfo->rst_seq[i] * 1000 + 10);
 			}
 
 			if (gpio_is_valid(ctrl_pdata->bklt_en_gpio)) {
-
 				if (ctrl_pdata->bklt_en_gpio_invert)
 					rc = gpio_direction_output(
 						ctrl_pdata->bklt_en_gpio, 0);
@@ -549,7 +632,7 @@ int mdss_dsi_panel_reset(struct mdss_panel_data *pdata, int enable)
 				if (rc) {
 					pr_err("%s: unable to set dir for bklt gpio\n",
 						__func__);
-					goto exit;
+					goto enable_error;
 				}
 			}
 		}
@@ -566,44 +649,26 @@ int mdss_dsi_panel_reset(struct mdss_panel_data *pdata, int enable)
 			if (rc) {
 				pr_err("%s: unable to set dir for mode gpio\n",
 					__func__);
-				goto exit;
+				goto enable_error;
 			}
 		}
+
 		if (ctrl_pdata->ctrl_state & CTRL_STATE_PANEL_INIT) {
-			pr_debug("%s: Panel Not properly turned OFF\n",
-						__func__);
+			pr_debug("%s: Panel Not properly turned OFF\n", __func__);
 			ctrl_pdata->ctrl_state &= ~CTRL_STATE_PANEL_INIT;
 			pr_debug("%s: Reset panel done\n", __func__);
 		}
-	} else {
-		if (gpio_is_valid(ctrl_pdata->bklt_en_gpio)) {
-
-			if (ctrl_pdata->bklt_en_gpio_invert)
-				gpio_set_value((ctrl_pdata->bklt_en_gpio), 1);
-			else
-				gpio_set_value((ctrl_pdata->bklt_en_gpio), 0);
-
-			gpio_free(ctrl_pdata->bklt_en_gpio);
-		}
-		if (gpio_is_valid(ctrl_pdata->disp_en_gpio)) {
-			gpio_set_value((ctrl_pdata->disp_en_gpio), 0);
-			usleep_range(100, 110);
-			gpio_free(ctrl_pdata->disp_en_gpio);
-		}
-		//+bug 600732, wangcong.wt, modify, 2020/11/11, Modify panel timming
-		if ((strncmp(pdata->panel_info.panel_name, "ili9881h", strlen("ili9881h")) == 0) || (strncmp(pdata->panel_info.panel_name, "ili9882n", strlen("ili9882n")) == 0) || (strncmp(pdata->panel_info.panel_name, "nt36525b", strlen("nt36525b")) == 0))
-			pr_err("%s:  reset not do 0 when display off \n", __func__);
-		else
-			gpio_set_value((ctrl_pdata->rst_gpio), 0);
-		//-bug 600732, wangcong.wt, modify, 2020/11/11, Modify panel timming
-		gpio_free(ctrl_pdata->rst_gpio);
-		if (gpio_is_valid(ctrl_pdata->mode_gpio))
-			gpio_free(ctrl_pdata->mode_gpio);
+	} else if (ctrl_pdata->panel_reset_gpios_requested) {
+		mdss_dsi_release_panel_gpios(ctrl_pdata, false);
 	}
 
-exit:
+	return rc;
+
+enable_error:
+	mdss_dsi_release_panel_gpios(ctrl_pdata, true);
 	return rc;
 }
+
 
 //+bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
 int mdss_dsi_ft_panel_reset(struct mdss_panel_data *pdata, int enable)
