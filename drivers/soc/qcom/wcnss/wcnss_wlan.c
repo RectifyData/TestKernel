@@ -1456,12 +1456,14 @@ wcnss_pronto_gpios_config(struct platform_device *pdev, bool enable)
 		penv->pinctrl = NULL;
 		goto gpio_probe;
 	} else {
-		rc = wcnss_pinctrl_set_state(true);
-		if (rc)
+		rc = wcnss_pinctrl_set_state(enable);
+		if (rc) {
 			wcnss_log(ERR, "%s: failed to set pin state\n",
 			       __func__);
+			return rc;
+		}
 		penv->use_pinctrl = true;
-		return rc;
+		return 0;
 	}
 
 gpio_probe:
@@ -1469,13 +1471,20 @@ gpio_probe:
 		int gpio = of_get_gpio(pdev->dev.of_node, i);
 
 		if (enable) {
+			if (!gpio_is_valid(gpio)) {
+				rc = gpio < 0 ? gpio : -EINVAL;
+				wcnss_log(ERR, "WCNSS invalid gpio index %d err %d\n",
+				       i, rc);
+				goto fail;
+			}
+
 			rc = gpio_request(gpio, "wcnss_wlan");
 			if (rc) {
 				wcnss_log(ERR, "WCNSS gpio_request %d err %d\n",
 				       gpio, rc);
 				goto fail;
 			}
-		} else {
+		} else if (gpio_is_valid(gpio)) {
 			gpio_free(gpio);
 		}
 	}
@@ -3533,46 +3542,57 @@ static const struct file_operations wcnss_node_fops = {
 
 static int wcnss_cdev_register(struct platform_device *pdev)
 {
-	int ret = 0;
+	struct device *dev;
+	int ret;
 
 	ret = alloc_chrdev_region(&penv->dev_ctrl, 0, 1, CTRL_DEVICE);
-	if (ret < 0) {
-		wcnss_log(ERR, "CTRL Device Registration failed\n");
-		goto alloc_region_ctrl;
+	if (ret) {
+		wcnss_log(ERR, "CTRL Device Registration failed: %d\n", ret);
+		return ret;
 	}
+
 	ret = alloc_chrdev_region(&penv->dev_node, 0, 1, DEVICE);
-	if (ret < 0) {
-		wcnss_log(ERR, "NODE Device Registration failed\n");
+	if (ret) {
+		wcnss_log(ERR, "NODE Device Registration failed: %d\n", ret);
 		goto alloc_region_node;
 	}
 
 	penv->node_class = class_create(THIS_MODULE, "wcnss");
-	if (!penv->node_class) {
-		wcnss_log(ERR, "NODE Device Class Creation failed\n");
+	if (IS_ERR(penv->node_class)) {
+		ret = PTR_ERR(penv->node_class);
+		penv->node_class = NULL;
+		wcnss_log(ERR, "NODE Device Class Creation failed: %d\n", ret);
 		goto class_create_node;
 	}
 
-	if (device_create(penv->node_class, NULL, penv->dev_ctrl, NULL,
-			 CTRL_DEVICE) == NULL) {
-		wcnss_log(ERR, "CTRL Device Creation failed\n");
+	dev = device_create(penv->node_class, NULL, penv->dev_ctrl, NULL,
+			    CTRL_DEVICE);
+	if (IS_ERR(dev)) {
+		ret = PTR_ERR(dev);
+		wcnss_log(ERR, "CTRL Device Creation failed: %d\n", ret);
 		goto device_create_ctrl;
 	}
 
-	if (device_create(penv->node_class, NULL, penv->dev_node, NULL,
-			  DEVICE) == NULL) {
-		wcnss_log(ERR, "NODE Device Creation failed\n");
+	dev = device_create(penv->node_class, NULL, penv->dev_node, NULL,
+			    DEVICE);
+	if (IS_ERR(dev)) {
+		ret = PTR_ERR(dev);
+		wcnss_log(ERR, "NODE Device Creation failed: %d\n", ret);
 		goto device_create_node;
 	}
 
 	cdev_init(&penv->ctrl_dev, &wcnss_ctrl_fops);
 	cdev_init(&penv->node_dev, &wcnss_node_fops);
 
-	if (cdev_add(&penv->ctrl_dev, penv->dev_ctrl, 1) == -1) {
-		wcnss_log(ERR, "CTRL Device addition failed\n");
+	ret = cdev_add(&penv->ctrl_dev, penv->dev_ctrl, 1);
+	if (ret) {
+		wcnss_log(ERR, "CTRL Device addition failed: %d\n", ret);
 		goto cdev_add_ctrl;
 	}
-	if (cdev_add(&penv->node_dev, penv->dev_node, 1) == -1) {
-		wcnss_log(ERR, "NODE Device addition failed\n");
+
+	ret = cdev_add(&penv->node_dev, penv->dev_node, 1);
+	if (ret) {
+		wcnss_log(ERR, "NODE Device addition failed: %d\n", ret);
 		goto cdev_add_node;
 	}
 
@@ -3590,8 +3610,7 @@ class_create_node:
 	unregister_chrdev_region(penv->dev_node, 1);
 alloc_region_node:
 	unregister_chrdev_region(penv->dev_ctrl, 1);
-alloc_region_ctrl:
-	return -ENOMEM;
+	return ret;
 }
 
 static void wcnss_cdev_unregister(struct platform_device *pdev)
@@ -3609,7 +3628,7 @@ static void wcnss_cdev_unregister(struct platform_device *pdev)
 static int
 wcnss_wlan_probe(struct platform_device *pdev)
 {
-	int ret = 0;
+	int ret;
 
 	/* verify we haven't been called more than once */
 	if (penv) {
@@ -3628,6 +3647,7 @@ wcnss_wlan_probe(struct platform_device *pdev)
 		devm_kzalloc(&pdev->dev, MAX_CALIBRATED_DATA_SIZE, GFP_KERNEL);
 	if (!penv->user_cal_data) {
 		wcnss_log(ERR, "Failed to alloc memory for cal data.\n");
+		penv = NULL;
 		return -ENOMEM;
 	}
 
@@ -3635,14 +3655,18 @@ wcnss_wlan_probe(struct platform_device *pdev)
 	ret = wcnss_create_sysfs(&pdev->dev);
 	if (ret) {
 		penv = NULL;
-		return -ENOENT;
+		return ret;
 	}
 
 	/* register wcnss event notification */
 	penv->wcnss_notif_hdle = subsys_notif_register_notifier("wcnss", &wnb);
 	if (IS_ERR(penv->wcnss_notif_hdle)) {
-		wcnss_log(ERR, "register event notification failed!\n");
-		return PTR_ERR(penv->wcnss_notif_hdle);
+		ret = PTR_ERR(penv->wcnss_notif_hdle);
+		penv->wcnss_notif_hdle = NULL;
+		wcnss_log(ERR, "register event notification failed: %d\n", ret);
+		wcnss_remove_sysfs(&pdev->dev);
+		penv = NULL;
+		return ret;
 	}
 
 	mutex_init(&penv->dev_lock);
@@ -3666,12 +3690,28 @@ wcnss_wlan_probe(struct platform_device *pdev)
 	 */
 	wcnss_log(INFO, DEVICE " probed in built-in mode\n");
 
-	return wcnss_cdev_register(pdev);
+	ret = wcnss_cdev_register(pdev);
+	if (ret) {
+		subsys_notif_unregister_notifier(penv->wcnss_notif_hdle, &wnb);
+		penv->wcnss_notif_hdle = NULL;
+		wcnss_remove_sysfs(&pdev->dev);
+		penv = NULL;
+	}
+
+	return ret;
 }
 
 static int
 wcnss_wlan_remove(struct platform_device *pdev)
 {
+	if (!penv)
+		return 0;
+
+	if (penv->pil) {
+		subsystem_put(penv->pil);
+		penv->pil = NULL;
+	}
+
 	if (penv->wcnss_notif_hdle)
 		subsys_notif_unregister_notifier(penv->wcnss_notif_hdle, &wnb);
 	wcnss_cdev_unregister(pdev);
@@ -3709,33 +3749,62 @@ static struct platform_driver wcnss_wlan_driver = {
 
 static int __init wcnss_wlan_init(void)
 {
+	int ret;
 
 	wcnss_ipc_log = ipc_log_context_create(IPC_NUM_LOG_PAGES, "wcnss", 0);
 	if (!wcnss_ipc_log)
 		wcnss_log(ERR, "Unable to create log context\n");
 
-	platform_driver_register(&wcnss_wlan_driver);
-	platform_driver_register(&wcnss_wlan_ctrl_driver);
-	platform_driver_register(&wcnss_ctrl_driver);
-	register_pm_notifier(&wcnss_pm_notifier);
+	ret = platform_driver_register(&wcnss_wlan_driver);
+	if (ret)
+		goto err_ipc_log;
+
+	ret = platform_driver_register(&wcnss_wlan_ctrl_driver);
+	if (ret)
+		goto err_wlan_driver;
+
+	ret = platform_driver_register(&wcnss_ctrl_driver);
+	if (ret)
+		goto err_wlan_ctrl_driver;
+
+	ret = register_pm_notifier(&wcnss_pm_notifier);
+	if (ret)
+		goto err_ctrl_driver;
 
 	return 0;
+
+err_ctrl_driver:
+	platform_driver_unregister(&wcnss_ctrl_driver);
+err_wlan_ctrl_driver:
+	platform_driver_unregister(&wcnss_wlan_ctrl_driver);
+err_wlan_driver:
+	platform_driver_unregister(&wcnss_wlan_driver);
+err_ipc_log:
+	if (wcnss_ipc_log) {
+		ipc_log_context_destroy(wcnss_ipc_log);
+		wcnss_ipc_log = NULL;
+	}
+	return ret;
 }
 
 static void __exit wcnss_wlan_exit(void)
 {
+	unregister_pm_notifier(&wcnss_pm_notifier);
+	platform_driver_unregister(&wcnss_ctrl_driver);
+	platform_driver_unregister(&wcnss_wlan_ctrl_driver);
+	platform_driver_unregister(&wcnss_wlan_driver);
+
+	/* The WLAN driver's remove callback owns the live PIL reference. */
 	if (penv) {
 		if (penv->pil)
 			subsystem_put(penv->pil);
 		penv = NULL;
 	}
 
-	unregister_pm_notifier(&wcnss_pm_notifier);
-	platform_driver_unregister(&wcnss_ctrl_driver);
-	platform_driver_unregister(&wcnss_wlan_ctrl_driver);
-	platform_driver_unregister(&wcnss_wlan_driver);
-	ipc_log_context_destroy(wcnss_ipc_log);
-	wcnss_ipc_log = NULL;
+	if (wcnss_ipc_log) {
+		ipc_log_context_destroy(wcnss_ipc_log);
+		wcnss_ipc_log = NULL;
+	}
 }
 
 module_init(wcnss_wlan_init);
