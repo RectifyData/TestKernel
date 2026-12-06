@@ -2,13 +2,16 @@ name: A20s kernel
 on:
   workflow_dispatch:
   push:
-    branches: [main, fix/a20s-wcnss-network-init-20261206]
+    branches: [main, 'fix/**']
     paths:
       - 'drivers/video/fbdev/msm/mdss_dsi_panel.c'
       - 'arch/arm64/configs/a20s_eur_open_defconfig'
       - 'drivers/soc/qcom/wcnss/**'
       - 'drivers/platform/msm/ipa/ipa_v2/**'
+      - 'drivers/input/misc/qpnp-power-on.c'
+      - 'drivers/media/platform/msm/camera_v2/sensor/**'
       - 'scripts/a20s/test-networking.py'
+      - 'scripts/a20s/test-driver-regressions.py'
 
 concurrency:
   group: a20s-kernel-${{ github.ref }}
@@ -43,6 +46,8 @@ jobs:
         run: python3 scripts/a20s/check-ft-panel-reset-cleanup.py
       - name: Verify WCNSS and IPA/RMNET networking paths
         run: python3 scripts/a20s/test-networking.py
+      - name: Verify PON and camera driver regressions
+        run: python3 scripts/a20s/test-driver-regressions.py
       - name: Compile kernel
         env:
           HOSTCFLAGS: -fcommon
