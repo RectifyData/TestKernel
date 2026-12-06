@@ -12,6 +12,7 @@ on:
       - 'drivers/media/platform/msm/camera_v2/sensor/**'
       - 'scripts/a20s/test-networking.py'
       - 'scripts/a20s/test-driver-regressions.py'
+      - '.github/workflows/a20s-kernel.yml'
 
 concurrency:
   group: a20s-kernel-${{ github.ref }}
