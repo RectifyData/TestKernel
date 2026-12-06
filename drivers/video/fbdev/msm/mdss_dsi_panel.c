@@ -610,108 +610,127 @@ int mdss_dsi_ft_panel_reset(struct mdss_panel_data *pdata, int enable)
 {
 	struct mdss_dsi_ctrl_pdata *ctrl_pdata = NULL;
 	struct mdss_panel_info *pinfo = NULL;
+	bool rst_gpio_requested = false;
+	bool tp_rst_gpio_requested = false;
 	int rc = 0;
 
 	if (pdata == NULL) {
-		pr_err("%s: Invalid input data\n", __func__);
+		pr_err("%s: Invalid input data\\n", __func__);
 		return -EINVAL;
 	}
 
 	ctrl_pdata = container_of(pdata, struct mdss_dsi_ctrl_pdata,
 				panel_data);
-
 	pinfo = &(ctrl_pdata->panel_data.panel_info);
 
-
 	if (!gpio_is_valid(ctrl_pdata->rst_gpio)) {
-		pr_debug("%s:%d, reset line not configured\n",
+		pr_debug("%s:%d, reset line not configured\\n",
 			   __func__, __LINE__);
-		return rc;
+		return 0;
 	}
 
 	if (!gpio_is_valid(ctrl_pdata->wt_tp_rst_gpio)) {
-		pr_debug("%s:%d, tp reset line not configured\n",
+		pr_debug("%s:%d, tp reset line not configured\\n",
 			   __func__, __LINE__);
-		return rc;
+		return 0;
 	}
 
 	if (enable) {
 		rc = gpio_request(ctrl_pdata->rst_gpio, "disp_rst_n");
 		if (rc) {
-			pr_err("request reset gpio failed, rc=%d\n",rc);
+			pr_err("request reset gpio failed, rc=%d\\n", rc);
 			return rc;
 		}
+		rst_gpio_requested = true;
 
 		if (!pinfo->cont_splash_enabled) {
-
-			rc = gpio_request(ctrl_pdata->wt_tp_rst_gpio, "disp_tp_rst_n");
+			rc = gpio_request(ctrl_pdata->wt_tp_rst_gpio,
+					  "disp_tp_rst_n");
 			if (rc) {
-				pr_err("request tp reset gpio failed, rc=%d\n",rc);
-				return rc;
+				pr_err("request tp reset gpio failed, rc=%d\\n", rc);
+				goto enable_error;
 			}
+			tp_rst_gpio_requested = true;
 
-			rc = gpio_direction_output(ctrl_pdata->wt_tp_rst_gpio,true);
+			rc = gpio_direction_output(ctrl_pdata->wt_tp_rst_gpio,
+						   true);
 			if (rc) {
-				pr_err("%s: unable to set dir for tp rst gpio\n",
+				pr_err("%s: unable to set dir for tp rst gpio\\n",
 					__func__);
-				return rc;
+				goto enable_error;
 			}
-			usleep_range(5000,5010);
+			usleep_range(5000, 5010);
 
-			rc = gpio_direction_output(ctrl_pdata->rst_gpio,true);
+			rc = gpio_direction_output(ctrl_pdata->rst_gpio, true);
 			if (rc) {
-				pr_err("%s: unable to set dir for rst gpio\n",
+				pr_err("%s: unable to set dir for rst gpio\\n",
 					__func__);
-				return rc;
+				goto enable_error;
 			}
 
-			usleep_range(5000,5010);
-			gpio_set_value((ctrl_pdata->wt_tp_rst_gpio), 0);
-			usleep_range(5000,5010);
-			gpio_set_value((ctrl_pdata->rst_gpio), 0);
-			usleep_range(5000,5010);
-			gpio_set_value((ctrl_pdata->wt_tp_rst_gpio), 1);
+			usleep_range(5000, 5010);
+			gpio_set_value(ctrl_pdata->wt_tp_rst_gpio, 0);
+			usleep_range(5000, 5010);
+			gpio_set_value(ctrl_pdata->rst_gpio, 0);
+			usleep_range(5000, 5010);
+			gpio_set_value(ctrl_pdata->wt_tp_rst_gpio, 1);
 			gpio_free(ctrl_pdata->wt_tp_rst_gpio);
-			usleep_range(5000,5010);
-			gpio_set_value((ctrl_pdata->rst_gpio), 1);
-			usleep_range(20000,20010);
-
+			tp_rst_gpio_requested = false;
+			usleep_range(5000, 5010);
+			gpio_set_value(ctrl_pdata->rst_gpio, 1);
+			usleep_range(20000, 20010);
 		}
 
 		if (ctrl_pdata->ctrl_state & CTRL_STATE_PANEL_INIT) {
-			pr_debug("%s: Panel Not properly turned OFF\n",
+			pr_debug("%s: Panel Not properly turned OFF\\n",
 					__func__);
 			ctrl_pdata->ctrl_state &= ~CTRL_STATE_PANEL_INIT;
-			pr_debug("%s: Reset panel done\n", __func__);
-		}
-	} else {
-
-		if (!gpio_is_valid(ctrl_pdata->wt_tp_rst_gpio)) {
-			pr_debug("%s:%d, tp reset line not configured\n",
-				   __func__, __LINE__);
-			return rc;
+			pr_debug("%s: Reset panel done\\n", __func__);
 		}
 
-		rc = gpio_request(ctrl_pdata->wt_tp_rst_gpio, "disp_tp_rst_n");
-		if (rc) {
-			pr_err("request tp reset gpio failed, rc=%d\n",rc);
-			return rc;
-		}
+		/* Keep the display reset GPIO requested while the panel is on. */
+		return 0;
 
-		rc = gpio_direction_output(ctrl_pdata->wt_tp_rst_gpio,true);
-		if (rc) {
-			pr_err("%s: unable to set dir for tp rst gpio\n",
-				__func__);
-			return rc;
-		}
-
-		// gpio_set_value((ctrl_pdata->wt_tp_rst_gpio), 0);
-		gpio_free(ctrl_pdata->wt_tp_rst_gpio);
-
-		// gpio_set_value((ctrl_pdata->rst_gpio), 0);
-		gpio_free(ctrl_pdata->rst_gpio);
+enable_error:
+		/*
+		 * A failed shared touch/display reset must not leave either GPIO
+		 * owned. A leaked rst_gpio makes the next DSI resume fail with
+		 * -EBUSY before the panel can be initialized.
+		 */
+		if (tp_rst_gpio_requested)
+			gpio_free(ctrl_pdata->wt_tp_rst_gpio);
+		if (rst_gpio_requested)
+			gpio_free(ctrl_pdata->rst_gpio);
+		return rc;
 	}
 
+	/*
+	 * The display reset GPIO was held by the successful enable path.
+	 * Release it even when the touch-reset line cannot be requested or
+	 * configured, otherwise later power-on attempts can remain blocked.
+	 */
+	rc = gpio_request(ctrl_pdata->wt_tp_rst_gpio, "disp_tp_rst_n");
+	if (rc) {
+		pr_err("request tp reset gpio failed, rc=%d\\n", rc);
+		goto disable_error;
+	}
+	tp_rst_gpio_requested = true;
+
+	rc = gpio_direction_output(ctrl_pdata->wt_tp_rst_gpio, true);
+	if (rc) {
+		pr_err("%s: unable to set dir for tp rst gpio\\n", __func__);
+		goto disable_error;
+	}
+
+	gpio_free(ctrl_pdata->wt_tp_rst_gpio);
+	tp_rst_gpio_requested = false;
+	gpio_free(ctrl_pdata->rst_gpio);
+	return 0;
+
+disable_error:
+	if (tp_rst_gpio_requested)
+		gpio_free(ctrl_pdata->wt_tp_rst_gpio);
+	gpio_free(ctrl_pdata->rst_gpio);
 	return rc;
 }
 //-bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
