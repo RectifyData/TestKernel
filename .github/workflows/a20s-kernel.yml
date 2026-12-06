@@ -2,10 +2,13 @@ name: A20s kernel
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, fix/a20s-wcnss-network-init-20261206]
     paths:
       - 'drivers/video/fbdev/msm/mdss_dsi_panel.c'
       - 'arch/arm64/configs/a20s_eur_open_defconfig'
+      - 'drivers/soc/qcom/wcnss/**'
+      - 'drivers/platform/msm/ipa/ipa_v2/**'
+      - 'scripts/a20s/test-networking.py'
 
 concurrency:
   group: a20s-kernel-${{ github.ref }}
@@ -38,6 +41,8 @@ jobs:
         run: bash scripts/a20s/test-mops-emu.sh
       - name: Verify FT8006P panel reset GPIO cleanup
         run: python3 scripts/a20s/check-ft-panel-reset-cleanup.py
+      - name: Verify WCNSS and IPA/RMNET networking paths
+        run: python3 scripts/a20s/test-networking.py
       - name: Compile kernel
         env:
           HOSTCFLAGS: -fcommon
