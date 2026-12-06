@@ -60,7 +60,7 @@ checks.extend([
      "case offsetof(struct bpf_sock_addr, user_port):" in sock_addr_convert
      and "sin6_port" in sock_addr_convert),
     ("cgroup sock_addr runner forwards the supplied sockaddr",
-     "ctx.uaddr = uaddr" in run_sock_addr
+     ".uaddr = uaddr" in run_sock_addr
      and "BPF_PROG_RUN_ARRAY" in run_sock_addr),
     ("IPv4 inet_bind invokes the cgroup bind hook",
      "BPF_CGROUP_RUN_PROG_INET4_BIND(sk, uaddr);" in inet4_src),
