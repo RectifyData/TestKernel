@@ -135,8 +135,11 @@ require("container_of(led_cdev, struct msm_flash_torch_led, cdev)" in flash and
         "each torch classdev must use its own trigger")
 require("led_classdev_unregister(&fctrl->torch_led[i].cdev)" in flash,
         "torch LEDs must be unregistered before controller release")
-require(source_parser.count("rc = led_trigger_register_simple(") == 3,
-        "switch, flash and torch LED trigger registrations must propagate errors")
+require(source_parser.count("led_trigger_register_simple(") == 3 and
+        "if (!fctrl->switch_trigger)" in source_parser and
+        "if (!fctrl->flash_trigger[i])" in source_parser and
+        "if (!fctrl->torch_trigger[i])" in source_parser,
+        "switch, flash and torch LED trigger registrations must check the pointer-return result")
 require("led_trigger_unregister_simple(trigger)" in flash,
         "DT-created LED triggers must be released on partial probe failure and remove")
 require("torch_leds_registered" in flash_header and

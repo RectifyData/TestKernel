@@ -966,9 +966,12 @@ static int32_t msm_flash_get_pmic_source_info(
 		if (!rc) {
 			CDBG("switch trigger %s\n",
 				fctrl->switch_trigger_name);
-			rc = led_trigger_register_simple(fctrl->switch_trigger_name, &fctrl->switch_trigger);
-			if (rc)
-				return rc;
+			led_trigger_register_simple(fctrl->switch_trigger_name,
+			&fctrl->switch_trigger);
+			if (!fctrl->switch_trigger) {
+				pr_err("failed to register switch LED trigger\\n");
+				return -EIO;
+			}
 		}
 	}
 
@@ -1052,9 +1055,12 @@ static int32_t msm_flash_get_pmic_source_info(
 			CDBG("max_current[%d] %d\n",
 				i, fctrl->flash_op_current[i]);
 
-			rc = led_trigger_register_simple(fctrl->flash_trigger_name[i], &fctrl->flash_trigger[i]);
-			if (rc)
-				return rc;
+			led_trigger_register_simple(fctrl->flash_trigger_name[i],
+				&fctrl->flash_trigger[i]);
+			if (!fctrl->flash_trigger[i]) {
+				pr_err("failed to register flash LED trigger %u\\n", i);
+				return -EIO;
+			}
 		}
 		if (fctrl->flash_driver_type == FLASH_DRIVER_DEFAULT)
 			fctrl->flash_driver_type = FLASH_DRIVER_PMIC;
@@ -1127,9 +1133,12 @@ static int32_t msm_flash_get_pmic_source_info(
 			CDBG("max_current[%d] %d\n",
 				i, fctrl->torch_op_current[i]);
 
-			rc = led_trigger_register_simple(fctrl->torch_trigger_name[i], &fctrl->torch_trigger[i]);
-			if (rc)
-				return rc;
+			led_trigger_register_simple(fctrl->torch_trigger_name[i],
+				&fctrl->torch_trigger[i]);
+			if (!fctrl->torch_trigger[i]) {
+				pr_err("failed to register torch LED trigger %u\\n", i);
+				return -EIO;
+			}
 		}
 		if (fctrl->flash_driver_type == FLASH_DRIVER_DEFAULT)
 			fctrl->flash_driver_type = FLASH_DRIVER_PMIC;
