@@ -578,6 +578,14 @@ int avtab_read_item(struct avtab *a, void *fp, struct policydb *pol,
 		}
 		for (i = 0; i < ARRAY_SIZE(xperms.perms.p); i++)
 			xperms.perms.p[i] = le32_to_cpu(buf32[i]);
+		/*
+		 * Netlink xperms require the netlink_xperm policy capability,
+		 * which this 4.9 kernel does not implement. The kernel continues
+		 * to enforce netlink message permissions through nlmsg_* rules.
+		 * Consume the complete entry, then discard this unsupported rule.
+		 */
+		if (xperms.specified == AVTAB_XPERMS_NLMSG)
+			return 0;
 		datum.u.xperms = &xperms;
 	} else {
 		rc = next_entry(buf32, fp, sizeof(u32));
