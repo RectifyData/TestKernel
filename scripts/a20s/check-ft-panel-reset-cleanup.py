@@ -89,6 +89,9 @@ checks = {
     "external supply request is tracked": (
         "ctrl_pdata->vdd_ext_gpio_requested = true;" in request
     ),
+    "request unwind has a single VDD error label": (
+        request.count("vdd_en_gpio_err:") == 1
+    ),
     "successful request records complete GPIO ownership": (
         "ctrl_pdata->panel_reset_gpios_requested = true;" in request
     ),
