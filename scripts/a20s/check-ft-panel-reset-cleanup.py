@@ -61,6 +61,11 @@ release = between(
     "static void mdss_dsi_release_panel_gpios(",
     "static int mdss_dsi_request_gpios(",
 )
+vdd_on = between(
+    panel,
+    "int mdss_dsi_panel_vdd_gpio_on(",
+    "int mdss_dsi_panel_vdd_gpio_off(",
+)
 vdd_off = between(
     panel,
     "int mdss_dsi_panel_vdd_gpio_off(",
@@ -143,6 +148,14 @@ checks = {
         "ctrl_pdata->intf_mux_gpio_requested = false;" in generic
         and "gpio_free(ctrl_pdata->intf_mux_gpio);" in generic
     ),
+    "VDD enable requests ownership before driving the line": (
+        "if (!ctrl_pdata->vdd_ext_gpio_requested)" in vdd_on
+        and vdd_on.find("gpio_request(") < vdd_on.find("gpio_direction_output(")
+        and "ctrl_pdata->vdd_ext_gpio_requested = true;" in vdd_on
+    ),
+    "VDD enable is idempotent across resume": (
+        "if (!ctrl_pdata->vdd_ext_gpio_requested)" in vdd_on
+    ),
     "shared VDD helper drives low before release": (
         "gpio_direction_output(ctrl_pdata->vdd_ext_gpio, 0)" in vdd_off
         and "gpio_free(ctrl_pdata->vdd_ext_gpio);" in vdd_off
@@ -150,19 +163,27 @@ checks = {
     ),
 
     # Full power transition rollback.
-    "power-off uses shared VDD shutdown helper": (
-        "vdd_rc = mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true);" in power_off
+    "power-off drives VDD low but retains GPIO ownership": (
+        "vdd_rc = mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, false);" in power_off
+        and "mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true);" not in power_off
+    ),
+    "power-on requests VDD before enabling regulators": (
+        "mdss_dsi_panel_vdd_gpio_on(ctrl_pdata)" in power_on
+        and power_on.find("mdss_dsi_panel_vdd_gpio_on(ctrl_pdata)")
+        < power_on.find("msm_mdss_enable_vreg(")
     ),
     "power-off preserves VDD shutdown failures": (
         "ret = vdd_rc;" in power_off
     ),
-    "power-on aborts when external supply GPIO setup fails": (
-        "unable to set dir for vdd gpio" in power_on
-        and power_on.find("unable to set dir for vdd gpio")
+    "power-on returns a real VDD setup error before enabling regulators": (
+        "failed to enable external panel supply" in power_on
+        and "mdss_dsi_panel_vdd_gpio_on(ctrl_pdata)" in power_on
+        and power_on.find("mdss_dsi_panel_vdd_gpio_on(ctrl_pdata)")
         < power_on.find("msm_mdss_enable_vreg(")
+        and "return ret;" in power_on
     ),
-    "power-on rolls back VDD on regulator failure": (
-        power_on.count("mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true)") >= 2
+    "power-on failure drives VDD low without dropping ownership": (
+        "mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, false);" in power_on
     ),
     "power-on failure rolls back panel regulators": (
         "failed to roll back panel regulators" in power_on

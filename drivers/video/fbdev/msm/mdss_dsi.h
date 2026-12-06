@@ -647,6 +647,7 @@ int mdss_dsi_pre_clkon_cb(void *priv,
 			  enum mdss_dsi_lclk_type l_type,
 			  enum mdss_dsi_clk_state new_state);
 int mdss_dsi_panel_reset(struct mdss_panel_data *pdata, int enable);
+int mdss_dsi_panel_vdd_gpio_on(struct mdss_dsi_ctrl_pdata *ctrl_pdata);
 int mdss_dsi_panel_vdd_gpio_off(struct mdss_dsi_ctrl_pdata *ctrl_pdata,
 				bool release);
 //bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence

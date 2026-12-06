@@ -367,6 +367,39 @@ static bool mdss_dsi_panel_get_idle_mode(struct mdss_panel_data *pdata)
 	return ctrl->idle;
 }
 
+int mdss_dsi_panel_vdd_gpio_on(struct mdss_dsi_ctrl_pdata *ctrl_pdata)
+{
+	int rc;
+
+	if (!gpio_is_valid(ctrl_pdata->vdd_ext_gpio))
+		return 0;
+
+	/*
+	 * The external panel supply GPIO is shared by power-on and reset.
+	 * Claim it before changing its direction, and keep the request over
+	 * normal display suspend/resume cycles.
+	 */
+	if (!ctrl_pdata->vdd_ext_gpio_requested) {
+		rc = gpio_request(ctrl_pdata->vdd_ext_gpio, "vdd_enable");
+		if (rc) {
+			pr_err("%s: unable to request vdd gpio, rc=%d\n",
+				__func__, rc);
+			return rc;
+		}
+		ctrl_pdata->vdd_ext_gpio_requested = true;
+	}
+
+	rc = gpio_direction_output(ctrl_pdata->vdd_ext_gpio, 1);
+	if (rc) {
+		pr_err("%s: unable to set vdd gpio high, rc=%d\n",
+			__func__, rc);
+		return rc;
+	}
+
+	usleep_range(3000, 4000); /* h/w recommended delay */
+	return 0;
+}
+
 int mdss_dsi_panel_vdd_gpio_off(struct mdss_dsi_ctrl_pdata *ctrl_pdata,
 				bool release)
 {

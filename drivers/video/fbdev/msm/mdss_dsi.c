@@ -396,7 +396,7 @@ static int mdss_dsi_panel_power_off(struct mdss_panel_data *pdata)
 	}
 	//-bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
 
-	vdd_rc = mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true);
+	vdd_rc = mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, false);
 
 	//+bug 600732, wangcong.wt, modify, 2020/11/11, Modify panel timming
 	if ((strncmp(pdata->panel_info.panel_name, "ft8006p", strlen("ft8006p")) == 0) ||
@@ -444,15 +444,11 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
 	ctrl_pdata = container_of(pdata, struct mdss_dsi_ctrl_pdata,
 				panel_data);
 
-	if (gpio_is_valid(ctrl_pdata->vdd_ext_gpio)) {
-		ret = gpio_direction_output(ctrl_pdata->vdd_ext_gpio, 1);
-		if (ret) {
-			pr_err("%s: unable to set dir for vdd gpio, rc=%d\n",
-				__func__, ret);
-			mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true);
-			return ret;
-		}
-		usleep_range(3000, 4000); /* h/w recommended delay */
+	ret = mdss_dsi_panel_vdd_gpio_on(ctrl_pdata);
+	if (ret) {
+		pr_err("%s: failed to enable external panel supply, rc=%d\n",
+			__func__, ret);
+		return ret;
 	}
 
 	ret = msm_mdss_enable_vreg(
@@ -461,7 +457,8 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
 	if (ret) {
 		pr_err("%s: failed to enable vregs for %s\n",
 			__func__, __mdss_dsi_pm_name(DSI_PANEL_PM));
-		mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true);
+		/* Keep GPIO ownership; the next power-on must not use it unclaimed. */
+		mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, false);
 		return ret;
 	}
 
