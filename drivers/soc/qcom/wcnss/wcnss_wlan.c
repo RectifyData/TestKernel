@@ -1388,7 +1388,7 @@ wcnss_pinctrl_set_state(bool active)
 		wcnss_log(ERR, "%s: invalid '%s' pinstate\n", __func__,
 		       active ? WCNSS_PINCTRL_STATE_DEFAULT
 		       : WCNSS_PINCTRL_STATE_SLEEP);
-		return PTR_ERR(pin_state);
+		return IS_ERR(pin_state) ? PTR_ERR(pin_state) : -EINVAL;
 	}
 
 	return 0;
@@ -1405,7 +1405,8 @@ wcnss_pinctrl_init(struct platform_device *pdev)
 
 	if (IS_ERR_OR_NULL(penv->pinctrl)) {
 		wcnss_log(ERR, "%s: failed to get pinctrl\n", __func__);
-		return PTR_ERR(penv->pinctrl);
+		return IS_ERR(penv->pinctrl) ?
+			PTR_ERR(penv->pinctrl) : -EINVAL;
 	}
 
 	penv->wcnss_5wire_active
@@ -1414,7 +1415,8 @@ wcnss_pinctrl_init(struct platform_device *pdev)
 
 	if (IS_ERR_OR_NULL(penv->wcnss_5wire_active)) {
 		wcnss_log(ERR, "%s: can not get default pinstate\n", __func__);
-		return PTR_ERR(penv->wcnss_5wire_active);
+		return IS_ERR(penv->wcnss_5wire_active) ?
+			PTR_ERR(penv->wcnss_5wire_active) : -EINVAL;
 	}
 
 	penv->wcnss_5wire_suspend
@@ -1423,7 +1425,8 @@ wcnss_pinctrl_init(struct platform_device *pdev)
 
 	if (IS_ERR_OR_NULL(penv->wcnss_5wire_suspend)) {
 		wcnss_log(WARN, "%s: can not get sleep pinstate\n", __func__);
-		return PTR_ERR(penv->wcnss_5wire_suspend);
+		return IS_ERR(penv->wcnss_5wire_suspend) ?
+			PTR_ERR(penv->wcnss_5wire_suspend) : -EINVAL;
 	}
 
 	penv->wcnss_gpio_active = pinctrl_lookup_state(penv->pinctrl,
