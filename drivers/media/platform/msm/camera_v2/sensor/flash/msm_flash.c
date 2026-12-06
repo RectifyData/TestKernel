@@ -72,7 +72,7 @@ static void msm_torch_brightness_set(struct led_classdev *led_cdev,
 		container_of(led_cdev, struct msm_flash_torch_led, cdev);
 
 	if (!torch_led->trigger) {
-		pr_err("No torch trigger found, can't set brightness\\n");
+		pr_err("No torch trigger found, can't set brightness\n");
 		return;
 	}
 
@@ -108,7 +108,7 @@ static int32_t msm_torch_create_classdev(struct platform_device *pdev,
 		struct msm_flash_torch_led *torch_led = &fctrl->torch_led[i];
 
 		if (!fctrl->torch_trigger[i]) {
-			dev_err(&pdev->dev, "Invalid torch trigger %u\\n", i);
+			dev_err(&pdev->dev, "Invalid torch trigger %u\n", i);
 			rc = -EINVAL;
 			goto err_unregister;
 		}
@@ -123,7 +123,7 @@ static int32_t msm_torch_create_classdev(struct platform_device *pdev,
 		rc = led_classdev_register(&pdev->dev, &torch_led->cdev);
 		if (rc) {
 			dev_err(&pdev->dev,
-				"Failed to register torch LED %u: %d\\n", i, rc);
+				"Failed to register torch LED %u: %d\n", i, rc);
 			torch_led->trigger = NULL;
 			goto err_unregister;
 		}
@@ -1312,7 +1312,7 @@ static int32_t msm_flash_level(
 static ssize_t show_rear_flash(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
-	return scnprintf(buf, PAGE_SIZE, "%d\\n", READ_ONCE(flash_level));
+	return scnprintf(buf, PAGE_SIZE, "%d\n", READ_ONCE(flash_level));
 }
 
 static ssize_t store_rear_flash(struct device *dev,
@@ -1628,7 +1628,7 @@ static int32_t msm_flash_platform_probe(struct platform_device *pdev)
 	node_rc = samsung_flash_level_node_create(flash_ctrl);
 	if (node_rc)
 		dev_warn(&pdev->dev,
-			 "Unable to create optional rear_flash sysfs node: %d\\n",
+			 "Unable to create optional rear_flash sysfs node: %d\n",
 			 node_rc);
 #endif
 
