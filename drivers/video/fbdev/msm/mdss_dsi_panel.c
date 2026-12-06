@@ -615,7 +615,7 @@ int mdss_dsi_ft_panel_reset(struct mdss_panel_data *pdata, int enable)
 	int rc = 0;
 
 	if (pdata == NULL) {
-		pr_err("%s: Invalid input data\\n", __func__);
+		pr_err("%s: Invalid input data\n", __func__);
 		return -EINVAL;
 	}
 
@@ -624,13 +624,13 @@ int mdss_dsi_ft_panel_reset(struct mdss_panel_data *pdata, int enable)
 	pinfo = &(ctrl_pdata->panel_data.panel_info);
 
 	if (!gpio_is_valid(ctrl_pdata->rst_gpio)) {
-		pr_debug("%s:%d, reset line not configured\\n",
+		pr_debug("%s:%d, reset line not configured\n",
 			   __func__, __LINE__);
 		return 0;
 	}
 
 	if (!gpio_is_valid(ctrl_pdata->wt_tp_rst_gpio)) {
-		pr_debug("%s:%d, tp reset line not configured\\n",
+		pr_debug("%s:%d, tp reset line not configured\n",
 			   __func__, __LINE__);
 		return 0;
 	}
@@ -638,7 +638,7 @@ int mdss_dsi_ft_panel_reset(struct mdss_panel_data *pdata, int enable)
 	if (enable) {
 		rc = gpio_request(ctrl_pdata->rst_gpio, "disp_rst_n");
 		if (rc) {
-			pr_err("request reset gpio failed, rc=%d\\n", rc);
+			pr_err("request reset gpio failed, rc=%d\n", rc);
 			return rc;
 		}
 		rst_gpio_requested = true;
@@ -647,7 +647,7 @@ int mdss_dsi_ft_panel_reset(struct mdss_panel_data *pdata, int enable)
 			rc = gpio_request(ctrl_pdata->wt_tp_rst_gpio,
 					  "disp_tp_rst_n");
 			if (rc) {
-				pr_err("request tp reset gpio failed, rc=%d\\n", rc);
+				pr_err("request tp reset gpio failed, rc=%d\n", rc);
 				goto enable_error;
 			}
 			tp_rst_gpio_requested = true;
@@ -655,7 +655,7 @@ int mdss_dsi_ft_panel_reset(struct mdss_panel_data *pdata, int enable)
 			rc = gpio_direction_output(ctrl_pdata->wt_tp_rst_gpio,
 						   true);
 			if (rc) {
-				pr_err("%s: unable to set dir for tp rst gpio\\n",
+				pr_err("%s: unable to set dir for tp rst gpio\n",
 					__func__);
 				goto enable_error;
 			}
@@ -663,7 +663,7 @@ int mdss_dsi_ft_panel_reset(struct mdss_panel_data *pdata, int enable)
 
 			rc = gpio_direction_output(ctrl_pdata->rst_gpio, true);
 			if (rc) {
-				pr_err("%s: unable to set dir for rst gpio\\n",
+				pr_err("%s: unable to set dir for rst gpio\n",
 					__func__);
 				goto enable_error;
 			}
@@ -682,10 +682,10 @@ int mdss_dsi_ft_panel_reset(struct mdss_panel_data *pdata, int enable)
 		}
 
 		if (ctrl_pdata->ctrl_state & CTRL_STATE_PANEL_INIT) {
-			pr_debug("%s: Panel Not properly turned OFF\\n",
+			pr_debug("%s: Panel Not properly turned OFF\n",
 					__func__);
 			ctrl_pdata->ctrl_state &= ~CTRL_STATE_PANEL_INIT;
-			pr_debug("%s: Reset panel done\\n", __func__);
+			pr_debug("%s: Reset panel done\n", __func__);
 		}
 
 		/* Keep the display reset GPIO requested while the panel is on. */
@@ -711,14 +711,14 @@ enable_error:
 	 */
 	rc = gpio_request(ctrl_pdata->wt_tp_rst_gpio, "disp_tp_rst_n");
 	if (rc) {
-		pr_err("request tp reset gpio failed, rc=%d\\n", rc);
+		pr_err("request tp reset gpio failed, rc=%d\n", rc);
 		goto disable_error;
 	}
 	tp_rst_gpio_requested = true;
 
 	rc = gpio_direction_output(ctrl_pdata->wt_tp_rst_gpio, true);
 	if (rc) {
-		pr_err("%s: unable to set dir for tp rst gpio\\n", __func__);
+		pr_err("%s: unable to set dir for tp rst gpio\n", __func__);
 		goto disable_error;
 	}
 
