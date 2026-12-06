@@ -1986,6 +1986,20 @@ int samsung_dcam_cal_node_create(void)
 
 	return 0;
 }
+
+static void samsung_dcam_cal_node_destroy(void)
+{
+	if (dcam_device) {
+		device_remove_file(dcam_device, &dev_attr_dcam_cal);
+		device_destroy(dcam_class, dcam_device->devt);
+		dcam_device = NULL;
+	}
+
+	if (dcam_class) {
+		class_destroy(dcam_class);
+		dcam_class = NULL;
+	}
+}
 #endif
 //-bug 600732,huangguoyong.wt, add,2020/11/16,86118 project camera kernel code for bring up(dual camera)
 static int __init msm_sensor_driver_init(void)
@@ -2021,6 +2035,9 @@ static void __exit msm_sensor_driver_exit(void)
 	CDBG("Enter");
 	platform_driver_unregister(&msm_sensor_platform_driver);
 	i2c_del_driver(&msm_sensor_driver_i2c);
+#ifdef samsung_dcam_cal
+	samsung_dcam_cal_node_destroy();
+#endif
 }
 
 module_init(msm_sensor_driver_init);

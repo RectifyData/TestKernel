@@ -117,6 +117,8 @@ jobs:
         run: bash scripts/a20s/test-mops-emu.sh
       - name: Test standalone A20s boot-image builder
         run: python3 scripts/a20s/test-boot-image.py
+      - name: Verify PON and camera resource lifetimes
+        run: python3 scripts/a20s/test-pon-camera-cleanup.py
       - name: Syntax-check BPF smoke tests (runtime requires target device)
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: cc -Wall -Wextra -Werror -fsyntax-only scripts/a20s/bpf-smoke.c
