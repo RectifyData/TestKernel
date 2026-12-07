@@ -1291,6 +1291,14 @@ static int mdss_fb_probe(struct platform_device *pdev)
 		mfd->panel_info->bl_max, mfd->panel_info->brightness_max);
 	else
 		mfd->bl_level = 0;
+	/*
+	 * Keep the first panel-on sequence visible when the boot-time
+	 * brightness state was not restored yet.  Do not change later user
+	 * requests for zero, which are used to turn the screen off.
+	 */
+	if (mfd->panel_info && mfd->panel_info->brightness_max > 0 &&
+			!mfd->bl_level)
+		mfd->bl_level = 1;
 
 	mfd->bl_scale = 1024;
 	mfd->bl_min_lvl = 30;
@@ -1750,30 +1758,24 @@ void mdss_fb_set_backlight(struct msm_fb_data_type *mfd, u32 bkl_lvl)
 		if (!temp && !mfd->allow_secure_bl_update && mfd->bl_level)
 			mfd->unset_bl_level =  mfd->bl_level;
 		/*
-		 * Even though backlight has been scaled, want to show that
-		 * backlight has been set to bkl_lvl to those that read from
-		 * sysfs node. Thus, need to set bl_level even if it appears
-		 * the backlight has already been set to the level it is at,
-		 * as well as setting bl_level to bkl_lvl even though the
-		 * backlight has been set to the scaled value.
+		 * Keep the framework value separate from the scaled panel value.
+		 * Always resend the command: the panel can lose its backlight
+		 * state across power-on/resume while the cached value remains
+		 * unchanged.
 		 */
-		if (mfd->bl_level_scaled == temp) {
-			mfd->bl_level = bkl_lvl;
+		if (mfd->bl_level != bkl_lvl)
+			bl_notify_needed = true;
+		pr_debug("backlight sent to panel :%d\n", temp);
+
+		if (mfd->mdp.is_twm_en)
+			twm_en = mfd->mdp.is_twm_en();
+
+		if (twm_en) {
+			pr_info("TWM Enabled skip backlight update\n");
 		} else {
-			if (mfd->bl_level != bkl_lvl)
-				bl_notify_needed = true;
-			pr_debug("backlight sent to panel :%d\n", temp);
-
-			if (mfd->mdp.is_twm_en)
-				twm_en = mfd->mdp.is_twm_en();
-
-			if (twm_en) {
-				pr_info("TWM Enabled skip backlight update\n");
-			} else {
-				pdata->set_backlight(pdata, temp);
-				mfd->bl_level = bkl_lvl;
-				mfd->bl_level_scaled = temp;
-			}
+			pdata->set_backlight(pdata, temp);
+			mfd->bl_level = bkl_lvl;
+			mfd->bl_level_scaled = temp;
 		}
 		if (ad_bl_notify_needed)
 			mdss_fb_bl_update_notify(mfd,
