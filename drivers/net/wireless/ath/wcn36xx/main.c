@@ -331,6 +331,8 @@ static int wcn36xx_start(struct ieee80211_hw *hw)
 
 out_smd_stop:
 	wcn36xx_smd_stop(wcn);
+	/* DXE init may have allocated only a subset of its rings/IRQs. */
+	wcn36xx_dxe_deinit(wcn);
 out_free_smd_buf:
 	kfree(wcn->hal_buf);
 out_free_dxe_pool:
