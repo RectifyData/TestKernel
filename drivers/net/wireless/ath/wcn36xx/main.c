@@ -315,6 +315,13 @@ static int wcn36xx_start(struct ieee80211_hw *hw)
 			wcn36xx_feat_caps_info(wcn);
 	}
 
+	/*
+	 * DXE IRQ handlers can run as soon as the channels are enabled.
+	 * Initialize shared state before requesting those IRQs.
+	 */
+	INIT_LIST_HEAD(&wcn->vif_list);
+	spin_lock_init(&wcn->dxe_lock);
+
 	/* DMA channel initialization */
 	ret = wcn36xx_dxe_init(wcn);
 	if (ret) {
@@ -323,9 +330,6 @@ static int wcn36xx_start(struct ieee80211_hw *hw)
 	}
 
 	wcn36xx_debugfs_init(wcn);
-
-	INIT_LIST_HEAD(&wcn->vif_list);
-	spin_lock_init(&wcn->dxe_lock);
 
 	return 0;
 
