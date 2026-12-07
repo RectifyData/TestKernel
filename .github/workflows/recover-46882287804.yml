@@ -1,0 +1,45 @@
+name: Recover verified A20s kernel release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/recover-46882287804.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: A20s-kernel
+          run-id: 46882287804
+          github-token: ${{ github.token }}
+          path: artifacts
+      - name: Verify original artifact identity and checksums
+        run: |
+          cd artifacts
+          test "$(cat source-commit.txt)" = "c3c7fe71e0eeb23f3ae0ea80efb593fd1a94c43e"
+          sha256sum -c SHA256SUMS
+          grep -Fxq CONFIG_MODVERSIONS=y kernel.config
+          test -s Module.symvers
+          unzip -t A20s-KSU-3.4.0-AnyKernel3.zip
+          echo "72b28efbbd03b8c8bdd0bd090983f57eebedf29d810cfe26abc26f96fda8dd2d  A20s-KSU-3.4.0-AnyKernel3.zip" | sha256sum -c -
+      - name: Publish verified artifact from original run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=a20s-kernel-46882287804-1
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<'EOF'
+          Recovered the successfully compiled and verified artifact from run 46882287804.
+          - Enabled CONFIG_MODVERSIONS and included Module.symvers.
+          - AnyKernel3 package verified against the original build checksum.
+          - **History warning:** this source diverges from the previously published release (2 commits ahead, 119 behind at build time). Prior changes may be absent. Not a verified upgrade; device boot and proprietary module ABI remain untested.
+          EOF
+          gh release create "$tag" artifacts/* --target "c3c7fe71e0eeb23f3ae0ea80efb593fd1a94c43e" --prerelease --title "A20s kernel c3c7fe71 (experimental)" --notes-file "$RUNNER_TEMP/notes.md"
