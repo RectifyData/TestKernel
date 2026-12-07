@@ -9,6 +9,7 @@ on:
       - 'drivers/input/misc/qpnp-power-on.c'
       - 'drivers/input/touchscreen/focaltech_touch_n9/**'
       - 'drivers/video/fbdev/msm/mdss_dsi_panel.c'
+      - 'drivers/input/touchscreen/ili9881h/ilitek_plat_qcom.c'
       - 'drivers/soc/qcom/wcnss/**'
       - 'drivers/platform/msm/ipa/ipa_v2/**'
       - 'drivers/video/fbdev/msm/mdss_dsi.c'
@@ -133,6 +134,9 @@ jobs:
       - name: Verify cgroup skb socket lookup helper dispatch
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-cg-skb-socket-lookup.py
+      - name: Verify ILITEK framebuffer resume callback
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        run: python3 scripts/a20s/check-ilitek-resume.py
       - name: Verify FT8006P panel reset GPIO cleanup
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-ft-panel-reset-cleanup.py
