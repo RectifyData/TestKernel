@@ -115,9 +115,9 @@ require("if (penv)" in xo_setter,
 
 notif = function_body(wcnss, "wcnss_notif_cb")
 require(re.search(
-    r"ret\\s*=\\s*wcnss_wlan_power\\([^;]*WCNSS_WLAN_SWITCH_ON,\\s*&xo_mode\\);"
-    r"\\s*if\\s*\\(ret\\)\\s*\\{[^}]*\\}\\s*else\\s*\\{\\s*"
-    r"wcnss_set_iris_xo_mode\\(xo_mode\\);",
+    r"ret\s*=\s*wcnss_wlan_power\([^;]*WCNSS_WLAN_SWITCH_ON,\s*&xo_mode\);"
+    r"\s*if\s*\(ret\)\s*\{[^}]*\}\s*else\s*\{\s*"
+    r"wcnss_set_iris_xo_mode\(xo_mode\);",
     notif, re.S) is not None,
     "WCNSS must commit the XO mode only after a successful power-on vote")
 
