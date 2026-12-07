@@ -335,6 +335,27 @@ static void wcn36xx_dxe_ch_free_skbs(struct wcn36xx *wcn,
 	}
 }
 
+static void wcn36xx_dxe_free_descs(struct device *dev,
+				   struct wcn36xx_dxe_ch *wcn_ch)
+{
+	struct wcn36xx_dxe_ctl *ctl = wcn_ch->head_blk_ctl;
+	size_t size = wcn_ch->desc_num * sizeof(struct wcn36xx_dxe_desc);
+	int i;
+
+	if (wcn_ch->cpu_addr) {
+		dma_free_coherent(dev, size, wcn_ch->cpu_addr,
+				  wcn_ch->dma_addr);
+		wcn_ch->cpu_addr = NULL;
+		wcn_ch->dma_addr = 0;
+	}
+
+	for (i = 0; i < wcn_ch->desc_num && ctl; i++) {
+		ctl->desc = NULL;
+		ctl->desc_phy_addr = 0;
+		ctl = ctl->next;
+	}
+}
+
 void wcn36xx_dxe_tx_ack_ind(struct wcn36xx *wcn, u32 status)
 {
 	struct ieee80211_tx_info *info;
@@ -463,20 +484,22 @@ static int wcn36xx_dxe_request_irqs(struct wcn36xx *wcn)
 	ret = request_irq(wcn->tx_irq, wcn36xx_irq_tx_complete,
 			  IRQF_TRIGGER_HIGH, "wcn36xx_tx", wcn);
 	if (ret) {
-		wcn36xx_err("failed to alloc tx irq\n");
+		wcn36xx_err("failed to alloc tx irq: %d\n", ret);
 		goto out_err;
 	}
+	wcn->tx_irq_requested = true;
 
 	ret = request_irq(wcn->rx_irq, wcn36xx_irq_rx_ready, IRQF_TRIGGER_HIGH,
 			  "wcn36xx_rx", wcn);
 	if (ret) {
-		wcn36xx_err("failed to alloc rx irq\n");
+		wcn36xx_err("failed to alloc rx irq: %d\n", ret);
 		goto out_txirq;
 	}
+	wcn->rx_irq_requested = true;
 
 	ret = enable_irq_wake(wcn->rx_irq);
 	if (ret) {
-		wcn36xx_err("failed to enable rx irq wake\n");
+		wcn36xx_err("failed to enable rx irq wake: %d\n", ret);
 		goto out_rxirq;
 	}
 	wcn->rx_irq_wake_enabled = true;
@@ -485,8 +508,10 @@ static int wcn36xx_dxe_request_irqs(struct wcn36xx *wcn)
 
 out_rxirq:
 	free_irq(wcn->rx_irq, wcn);
+	wcn->rx_irq_requested = false;
 out_txirq:
 	free_irq(wcn->tx_irq, wcn);
+	wcn->tx_irq_requested = false;
 out_err:
 	return ret;
 
@@ -734,10 +759,43 @@ int wcn36xx_dxe_init(struct wcn36xx *wcn)
 	else
 		wcn36xx_ccu_write_register(wcn, WCN36XX_CCU_DXE_INT_SELECT_RIVA, reg_data);
 
+	/*
+	 * Allocate every descriptor ring and RX buffer before programming
+	 * channel registers. A failed allocation must never leave DXE
+	 * pointing at an incomplete ring.
+	 */
+	ret = wcn36xx_dxe_init_descs(wcn->dev, &wcn->dxe_tx_l_ch);
+	if (ret)
+		goto out_err;
+
+	ret = wcn36xx_dxe_init_descs(wcn->dev, &wcn->dxe_tx_h_ch);
+	if (ret)
+		goto out_err;
+
+	ret = wcn36xx_dxe_init_descs(wcn->dev, &wcn->dxe_rx_l_ch);
+	if (ret)
+		goto out_err;
+
+	ret = wcn36xx_dxe_init_descs(wcn->dev, &wcn->dxe_rx_h_ch);
+	if (ret)
+		goto out_err;
+
+	ret = wcn36xx_dxe_ch_alloc_skb(wcn, &wcn->dxe_rx_l_ch);
+	if (ret)
+		goto out_err;
+
+	ret = wcn36xx_dxe_ch_alloc_skb(wcn, &wcn->dxe_rx_h_ch);
+	if (ret)
+		goto out_err;
+
+	/* Do not start any DXE channel until its IRQs are ready. */
+	ret = wcn36xx_dxe_request_irqs(wcn);
+	if (ret)
+		goto out_err;
+
 	/***************************************/
 	/* Init descriptors for TX LOW channel */
 	/***************************************/
-	wcn36xx_dxe_init_descs(wcn->dev, &wcn->dxe_tx_l_ch);
 	wcn36xx_dxe_init_tx_bd(&wcn->dxe_tx_l_ch, &wcn->data_mem_pool);
 
 	/* Write channel head to a NEXT register */
@@ -755,7 +813,6 @@ int wcn36xx_dxe_init(struct wcn36xx *wcn)
 	/***************************************/
 	/* Init descriptors for TX HIGH channel */
 	/***************************************/
-	wcn36xx_dxe_init_descs(wcn->dev, &wcn->dxe_tx_h_ch);
 	wcn36xx_dxe_init_tx_bd(&wcn->dxe_tx_h_ch, &wcn->mgmt_mem_pool);
 
 	/* Write channel head to a NEXT register */
@@ -775,10 +832,6 @@ int wcn36xx_dxe_init(struct wcn36xx *wcn)
 	/***************************************/
 	/* Init descriptors for RX LOW channel */
 	/***************************************/
-	wcn36xx_dxe_init_descs(wcn->dev, &wcn->dxe_rx_l_ch);
-
-	/* For RX we need to preallocated buffers */
-	wcn36xx_dxe_ch_alloc_skb(wcn, &wcn->dxe_rx_l_ch);
 
 	/* Write channel head to a NEXT register */
 	wcn36xx_dxe_write_register(wcn, WCN36XX_DXE_CH_NEXT_DESC_ADDR_RX_L,
@@ -805,10 +858,6 @@ int wcn36xx_dxe_init(struct wcn36xx *wcn)
 	/***************************************/
 	/* Init descriptors for RX HIGH channel */
 	/***************************************/
-	wcn36xx_dxe_init_descs(wcn->dev, &wcn->dxe_rx_h_ch);
-
-	/* For RX we need to prealocat buffers */
-	wcn36xx_dxe_ch_alloc_skb(wcn, &wcn->dxe_rx_h_ch);
 
 	/* Write chanel head to a NEXT register */
 	wcn36xx_dxe_write_register(wcn, WCN36XX_DXE_CH_NEXT_DESC_ADDR_RX_H,
@@ -832,10 +881,6 @@ int wcn36xx_dxe_init(struct wcn36xx *wcn)
 	/* Enable channel interrupts */
 	wcn36xx_dxe_enable_ch_int(wcn, WCN36XX_INT_MASK_CHAN_RX_H);
 
-	ret = wcn36xx_dxe_request_irqs(wcn);
-	if (ret < 0)
-		goto out_err;
-
 	return 0;
 
 out_err:
@@ -848,14 +893,27 @@ void wcn36xx_dxe_deinit(struct wcn36xx *wcn)
 		disable_irq_wake(wcn->rx_irq);
 		wcn->rx_irq_wake_enabled = false;
 	}
-	free_irq(wcn->tx_irq, wcn);
-	free_irq(wcn->rx_irq, wcn);
+
+	if (wcn->rx_irq_requested) {
+		free_irq(wcn->rx_irq, wcn);
+		wcn->rx_irq_requested = false;
+	}
+	if (wcn->tx_irq_requested) {
+		free_irq(wcn->tx_irq, wcn);
+		wcn->tx_irq_requested = false;
+	}
 
 	if (wcn->tx_ack_skb) {
 		ieee80211_tx_status_irqsafe(wcn->hw, wcn->tx_ack_skb);
 		wcn->tx_ack_skb = NULL;
 	}
 
+	/* RX buffers must be unmapped before their coherent descriptors. */
 	wcn36xx_dxe_ch_free_skbs(wcn, &wcn->dxe_rx_l_ch);
 	wcn36xx_dxe_ch_free_skbs(wcn, &wcn->dxe_rx_h_ch);
+
+	wcn36xx_dxe_free_descs(wcn->dev, &wcn->dxe_tx_l_ch);
+	wcn36xx_dxe_free_descs(wcn->dev, &wcn->dxe_tx_h_ch);
+	wcn36xx_dxe_free_descs(wcn->dev, &wcn->dxe_rx_l_ch);
+	wcn36xx_dxe_free_descs(wcn->dev, &wcn->dxe_rx_h_ch);
 }
