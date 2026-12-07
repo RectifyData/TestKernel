@@ -64,6 +64,7 @@ for setting in CONFIG_ZRAM=y CONFIG_ZRAM_WRITEBACK=y CONFIG_ZRAM_WRITEBACK_MAX_M
   grep -Fxq "$setting" "$out/.config" || { echo "Missing ZRAM setting: $setting" >&2; exit 1; }
 done
 grep -Fxq CONFIG_MODVERSIONS=y "$out/.config" || { echo "Missing module ABI CRC support" >&2; exit 1; }
+grep -Fxq CONFIG_CNSS_GENL=y "$out/.config" || { echo "Missing CLD80211 netlink support required by the A20s vendor WLAN stack" >&2; exit 1; }
 grep -Fxq CONFIG_KSU=y "$out/.config"
 grep -Fxq CONFIG_KSU_MANUAL_HOOK=y "$out/.config"
 # Normal Android init must be allowed to enable SELinux enforcement.

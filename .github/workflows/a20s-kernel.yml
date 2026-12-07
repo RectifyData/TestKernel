@@ -9,6 +9,7 @@ on:
       - 'drivers/input/misc/qpnp-power-on.c'
       - 'drivers/input/touchscreen/focaltech_touch_n9/**'
       - 'drivers/video/fbdev/msm/mdss_dsi_panel.c'
+      - 'drivers/video/fbdev/msm/mdss_fb.c'
       - 'drivers/input/touchscreen/ili9881h/ilitek_plat_qcom.c'
       - 'drivers/soc/qcom/wcnss/**'
       - 'drivers/platform/msm/ipa/ipa_v2/**'
@@ -143,6 +144,9 @@ jobs:
       - name: Verify WCNSS and IPA/RMNET networking paths
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/test-networking.py
+      - name: Verify MDSS backlight map and brightness scaling
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        run: python3 scripts/a20s/check-backlight-scaling.py
       - name: Verify SELinux netlink xperm compatibility
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-selinux-netlink-xperm.py

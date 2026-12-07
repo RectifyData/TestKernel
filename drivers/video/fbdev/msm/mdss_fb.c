@@ -28,6 +28,7 @@
 #include <linux/init.h>
 #include <linux/ioport.h>
 #include <linux/kernel.h>
+#include <linux/math64.h>
 #include <linux/memory.h>
 #include <linux/mm.h>
 #include <linux/module.h>
@@ -275,39 +276,112 @@ static int mdss_fb_notify_update(struct msm_fb_data_type *mfd,
 	return ret;
 }
 
+static u32 mdss_fb_brightness_to_bl_level(
+		const struct mdss_panel_info *pinfo, u32 brightness)
+{
+	u64 bl_level;
+	s64 mapped_level;
+	u32 map_size;
+	u32 map_index;
+
+	if (!pinfo || !pinfo->brightness_max || !pinfo->bl_max)
+		return 0;
+
+	brightness = min_t(u32, brightness, pinfo->brightness_max);
+	if (!brightness)
+		return 0;
+
+	if (pinfo->blmap && pinfo->blmap_size > 0) {
+		/*
+		 * Scale the framework range onto the declared table length.
+		 * This supports both a full 256-entry map and smaller panel
+		 * tables without ever indexing beyond the allocated array.
+		 */
+		map_size = pinfo->blmap_size;
+		map_index = div_u64((u64)brightness * (map_size - 1) +
+				pinfo->brightness_max / 2,
+				pinfo->brightness_max);
+		map_index = min_t(u32, map_index, map_size - 1);
+		mapped_level = clamp_t(s64, pinfo->blmap[map_index],
+				0, pinfo->bl_max);
+		bl_level = mapped_level;
+	} else {
+		MDSS_BRIGHT_TO_BL(bl_level, brightness, pinfo->bl_max,
+				pinfo->brightness_max);
+	}
+
+	bl_level = min_t(u64, bl_level, pinfo->bl_max);
+	/* Preserve the panel's non-zero minimum for a visible brightness. */
+	if (!bl_level)
+		bl_level = 1;
+
+	return (u32)bl_level;
+}
+
+static u32 mdss_fb_bl_level_to_brightness(
+		const struct mdss_panel_info *pinfo, u32 bl_level)
+{
+	u64 best_delta = ~0ULL;
+	u64 delta;
+	u64 value;
+	s64 mapped_level;
+	u32 best_index = 0;
+	u32 map_size;
+	u32 i;
+
+	if (!pinfo || !pinfo->brightness_max || !pinfo->bl_max)
+		return 0;
+
+	bl_level = min_t(u32, bl_level, pinfo->bl_max);
+	if (!bl_level)
+		return 0;
+
+	if (pinfo->blmap && pinfo->blmap_size > 0) {
+		map_size = pinfo->blmap_size;
+		if (map_size == 1)
+			return 1;
+
+		/*
+		 * The panel map may be non-linear or non-monotonic.  Invert it
+		 * by finding the nearest actual panel level, then scale the
+		 * selected table index back into the framework brightness range.
+		 */
+		for (i = 1; i < map_size; i++) {
+			mapped_level = clamp_t(s64, pinfo->blmap[i],
+					0, pinfo->bl_max);
+			if (!mapped_level)
+				mapped_level = 1;
+			delta = mapped_level > bl_level ?
+				mapped_level - bl_level : bl_level - mapped_level;
+			if (delta < best_delta) {
+				best_delta = delta;
+				best_index = i;
+			}
+		}
+		return div_u64((u64)best_index * pinfo->brightness_max +
+				(map_size - 1) / 2, map_size - 1);
+	}
+
+	MDSS_BL_TO_BRIGHT(value, bl_level, pinfo->bl_max,
+			  pinfo->brightness_max);
+	return min_t(u64, value, pinfo->brightness_max);
+}
+
 static int lcd_backlight_registered;
 
 static void mdss_fb_set_bl_brightness(struct led_classdev *led_cdev,
 				      enum led_brightness value)
 {
 	struct msm_fb_data_type *mfd = dev_get_drvdata(led_cdev->dev->parent);
-	u64 bl_lvl;
+	u32 bl_lvl;
 
 	if (mfd->boot_notification_led) {
 		led_trigger_event(mfd->boot_notification_led, 0);
 		mfd->boot_notification_led = NULL;
 	}
 
-	if (value > mfd->panel_info->brightness_max)
-		value = mfd->panel_info->brightness_max;
-
-	/* This maps android backlight level 0 to 255 into
-	 * driver backlight level 0 to bl_max with rounding
-	 */
-
-	//+bug 600732, wangcong.wt, add, 2020/11/11, Add Lcd backlight map
-	if (mfd->panel_info->blmap){
-			bl_lvl = mfd->panel_info->blmap[value];
-	}
-	else{
-		MDSS_BRIGHT_TO_BL(bl_lvl, value, mfd->panel_info->bl_max,
-				mfd->panel_info->brightness_max);
-	}
-	pr_debug("%s: value %d  bl_lvl %lld\n", __func__, value, bl_lvl);
-	//-bug 600732, wangcong.wt, add, 2020/11/11, Add Lcd backlight map
-
-	if (!bl_lvl && value)
-		bl_lvl = 1;
+	bl_lvl = mdss_fb_brightness_to_bl_level(mfd->panel_info, value);
+	pr_debug("%s: value %u bl_lvl %u\n", __func__, value, bl_lvl);
 
 	if (!IS_CALIB_MODE_BL(mfd) && (!mfd->ext_bl_ctrl || !value ||
 							!mfd->bl_level)) {
@@ -321,12 +395,8 @@ static enum led_brightness mdss_fb_get_bl_brightness(
 	struct led_classdev *led_cdev)
 {
 	struct msm_fb_data_type *mfd = dev_get_drvdata(led_cdev->dev->parent);
-	u64 value;
 
-	MDSS_BL_TO_BRIGHT(value, mfd->bl_level, mfd->panel_info->bl_max,
-			  mfd->panel_info->brightness_max);
-
-	return value;
+	return mdss_fb_bl_level_to_brightness(mfd->panel_info, mfd->bl_level);
 }
 
 static struct led_classdev backlight_led = {
@@ -1286,19 +1356,13 @@ static int mdss_fb_probe(struct platform_device *pdev)
 	mfd->mdp_fb_page_protection = MDP_FB_PAGE_PROTECTION_WRITECOMBINE;
 
 	mfd->ext_ad_ctrl = -1;
-	if (mfd->panel_info && mfd->panel_info->brightness_max > 0)
-		MDSS_BRIGHT_TO_BL(mfd->bl_level, backlight_led.brightness,
-		mfd->panel_info->bl_max, mfd->panel_info->brightness_max);
-	else
-		mfd->bl_level = 0;
 	/*
-	 * Keep the first panel-on sequence visible when the boot-time
-	 * brightness state was not restored yet.  Do not change later user
-	 * requests for zero, which are used to turn the screen off.
+	 * mdss_fb_register() exposes brightness_max as the initial LED
+	 * brightness.  Seed the panel state through the same lookup path so
+	 * the first brightness readback and first panel update agree.
 	 */
-	if (mfd->panel_info && mfd->panel_info->brightness_max > 0 &&
-			!mfd->bl_level)
-		mfd->bl_level = 1;
+	mfd->bl_level = mdss_fb_brightness_to_bl_level(mfd->panel_info,
+		mfd->panel_info ? mfd->panel_info->brightness_max : 0);
 
 	mfd->bl_scale = 1024;
 	mfd->bl_min_lvl = 30;
@@ -3573,11 +3637,8 @@ int mdss_fb_atomic_commit(struct fb_info *info,
 	mfd->msm_fb_backup.disp_commit.r_roi =  commit_v1->right_roi;
 	mfd->msm_fb_backup.disp_commit.flags =  commit_v1->flags;
 	if (commit_v1->flags & MDP_COMMIT_UPDATE_BRIGHTNESS) {
-		MDSS_BRIGHT_TO_BL(mfd->bl_extn_level, commit_v1->bl_level,
-			mfd->panel_info->bl_max,
-			mfd->panel_info->brightness_max);
-		if (!mfd->bl_extn_level && commit_v1->bl_level)
-			mfd->bl_extn_level = 1;
+		mfd->bl_extn_level = mdss_fb_brightness_to_bl_level(
+			mfd->panel_info, commit_v1->bl_level);
 	} else
 		mfd->bl_extn_level = -1;
 

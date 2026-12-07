@@ -3357,15 +3357,21 @@ static int wcnss_node_open(struct inode *inode, struct file *file)
 	struct platform_device *pdev;
 	int rc = 0;
 
-	if (!penv)
-		return -EFAULT;
+	if (!penv) {
+		wcnss_log(ERR, "%s: WCNSS platform device is not initialized\n",
+			  __func__);
+		return -ENODEV;
+	}
 
 	if (!penv->triggered) {
 		wcnss_log(INFO, DEVICE " triggered by userspace\n");
 		pdev = penv->pdev;
 		rc = wcnss_trigger_config(pdev);
-		if (rc)
-			return -EFAULT;
+		if (rc) {
+			wcnss_log(ERR, "%s: WCNSS startup failed: %d\n",
+				  __func__, rc);
+			return rc;
+		}
 	}
 
 	return rc;
