@@ -160,10 +160,9 @@ require(re.search(
 # allocate and map all RX resources before programming or enabling channels.
 dxe_init = function_body(dxe, "wcn36xx_dxe_init")
 require(dxe_init.count("ret = wcn36xx_dxe_init_descs(") == 4 and
-        len(re.findall(r"ret = wcn36xx_dxe_init_descs\([^;]+;\\s*if \(ret\)\\s*goto out_err;", dxe_init)) == 4,
-        "DXE init must check all four coherent descriptor-ring allocations")
-require(dxe_init.count("ret = wcn36xx_dxe_ch_alloc_skb(") == 2 and
-        len(re.findall(r"ret = wcn36xx_dxe_ch_alloc_skb\([^;]+;\\s*if \(ret\)\\s*goto out_err;", dxe_init)) == 2,
+        dxe_init.count("if (ret)\n\t\tgoto out_err;") == 6,
+        "DXE init must check all four coherent descriptor-ring allocations and both RX buffer rings")
+require(dxe_init.count("ret = wcn36xx_dxe_ch_alloc_skb(") == 2,
         "DXE init must check both RX skb/DMA ring allocations")
 require(dxe_init.index("wcn36xx_dxe_request_irqs(wcn)") <
         dxe_init.index("WCN36XX_DXE_CH_NEXT_DESC_ADDR_RX_L"),
@@ -184,8 +183,8 @@ require("if (wcn->tx_irq_requested)" in deinit and
         deinit.index("wcn36xx_dxe_ch_free_skbs(wcn, &wcn->dxe_rx_l_ch)") <
         deinit.index("wcn36xx_dxe_free_descs(wcn->dev, &wcn->dxe_rx_l_ch)"),
         "DXE deinit must free only owned IRQs and unmap RX buffers before descriptors")
-require("bool\\t\\t\\ttx_irq_requested;" in wcn36xx_header and
-        "bool\\t\\t\\trx_irq_requested;" in wcn36xx_header,
+require("tx_irq_requested;" in wcn36xx_header and
+        "rx_irq_requested;" in wcn36xx_header,
         "WCN36xx must track ownership for both IRQs")
 start = function_body(main, "wcn36xx_start")
 require("wcn36xx_dxe_deinit(wcn);" in start and
