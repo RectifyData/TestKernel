@@ -1793,7 +1793,8 @@ int wcnss_xo_auto_detect_enabled(void)
 
 void wcnss_set_iris_xo_mode(int iris_xo_mode_set)
 {
-	penv->iris_xo_mode_set = iris_xo_mode_set;
+	if (penv)
+		penv->iris_xo_mode_set = iris_xo_mode_set;
 }
 EXPORT_SYMBOL(wcnss_set_iris_xo_mode);
 
@@ -2504,18 +2505,27 @@ static void wcnss_nvbin_dnld(void)
 
 	ret = request_firmware(&nv, NVBIN_FILE, dev);
 
-	if (ret || !nv || !nv->data || !nv->size) {
+	if (ret || !nv || !nv->data) {
 		wcnss_log(ERR,
 			  "%s: request_firmware failed for %s (ret = %d)\n",
 		       __func__, NVBIN_FILE, ret);
-		goto out;
+		goto err_free_nv;
 	}
 
-	/* First 4 bytes in nv blob is validity bitmap.
-	 * We cannot validate nv, so skip those 4 bytes.
+	/*
+	 * The first four bytes are the validity bitmap. Reject truncated
+	 * blobs before subtracting the header size, otherwise size_t
+	 * underflows and the fragment loop reads beyond the firmware.
 	 */
-	nv_blob_addr = nv->data + 4;
-	nv_blob_size = nv->size - 4;
+	if (nv->size <= sizeof(u32)) {
+		ret = -EINVAL;
+		wcnss_log(ERR, "%s: invalid NV bin size %zu\n",
+			  __func__, nv->size);
+		goto err_free_nv;
+	}
+
+	nv_blob_addr = nv->data + sizeof(u32);
+	nv_blob_size = nv->size - sizeof(u32);
 
 	total_fragments = TOTALFRAGMENTS(nv_blob_size);
 
@@ -2596,8 +2606,9 @@ err_dnld:
 	kfree(outbuffer);
 
 err_free_nv:
-	/* release firmware */
-	release_firmware(nv);
+	/* Release firmware only when request_firmware() supplied an object. */
+	if (nv)
+		release_firmware(nv);
 
 out:
 	up_read(&wcnss_pm_sem);
@@ -3480,7 +3491,7 @@ static int wcnss_notif_cb(struct notifier_block *this, unsigned long code,
 	struct platform_device *pdev = wcnss_get_platform_device();
 	struct wcnss_wlan_config *pwlanconfig = wcnss_get_wlan_config();
 	struct notif_data *data = (struct notif_data *)ss_handle;
-	int ret, xo_mode;
+	int ret, xo_mode = 0;
 
 	if (code < SUBSYS_NOTIF_MIN_INDEX ||
 	    code > SUBSYS_NOTIF_MAX_INDEX) {
@@ -3496,9 +3507,11 @@ static int wcnss_notif_cb(struct notifier_block *this, unsigned long code,
 		if (pdev && pwlanconfig) {
 			ret = wcnss_wlan_power(&pdev->dev, pwlanconfig,
 					       WCNSS_WLAN_SWITCH_ON, &xo_mode);
-			wcnss_set_iris_xo_mode(xo_mode);
-			if (ret)
-				wcnss_log(ERR, "wcnss_wlan_power failed\n");
+			if (ret) {
+				wcnss_log(ERR, "wcnss_wlan_power failed: %d\n", ret);
+			} else {
+				wcnss_set_iris_xo_mode(xo_mode);
+			}
 		}
 	} else if (code == SUBSYS_PROXY_UNVOTE) {
 		if (pdev && pwlanconfig) {
