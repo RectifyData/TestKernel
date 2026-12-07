@@ -63,6 +63,7 @@ def function_body(source, name):
 
 wcnss = (ROOT / "drivers/soc/qcom/wcnss/wcnss_wlan.c").read_text(encoding="utf-8")
 qmi = (ROOT / "drivers/platform/msm/ipa/ipa_v2/ipa_qmi_service.c").read_text(encoding="utf-8")
+
 rmnet = (ROOT / "drivers/platform/msm/ipa/ipa_v2/rmnet_ipa.c").read_text(encoding="utf-8")
 qmi_header = (ROOT / "drivers/platform/msm/ipa/ipa_v2/ipa_qmi_service.h").read_text(encoding="utf-8")
 
@@ -98,6 +99,27 @@ require(init.count("platform_driver_register(") == 3 and
 remove = function_body(wcnss, "wcnss_wlan_remove")
 require(remove.index("subsystem_put(penv->pil)") < remove.index("wcnss_cdev_unregister"),
         "WCNSS remove must release its PIL reference before tearing down the device")
+
+# WCNSS NV firmware parsing and XO power-vote error handling.
+nv_download = function_body(wcnss, "wcnss_nvbin_dnld")
+require("nv->size <= sizeof(u32)" in nv_download and
+        "nv_blob_size = nv->size - sizeof(u32);" in nv_download,
+        "WCNSS NV download must reject a blob shorter than its four-byte header")
+require("goto err_free_nv;" in nv_download and
+        "if (nv)\n\t\trelease_firmware(nv);" in nv_download,
+        "WCNSS NV download must release firmware on malformed or failed requests")
+
+xo_setter = function_body(wcnss, "wcnss_set_iris_xo_mode")
+require("if (penv)" in xo_setter,
+        "WCNSS XO-mode setter must tolerate teardown/no device state")
+
+notif = function_body(wcnss, "wcnss_notif_cb")
+require(re.search(
+    r"ret\\s*=\\s*wcnss_wlan_power\\([^;]*WCNSS_WLAN_SWITCH_ON,\\s*&xo_mode\\);"
+    r"\\s*if\\s*\\(ret\\)\\s*\\{[^}]*\\}\\s*else\\s*\\{\\s*"
+    r"wcnss_set_iris_xo_mode\\(xo_mode\\);",
+    notif, re.S) is not None,
+    "WCNSS must commit the XO mode only after a successful power-on vote")
 
 # IPA filter replacement/deletion must use metadata for the installed rule,
 # not the mutable cache populated by the next modem request.
