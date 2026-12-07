@@ -580,7 +580,7 @@ static int ilitek_plat_notifier_fb(struct notifier_block *self, unsigned long ev
 		case DRM_MODE_DPMS_ON:
 #endif /* CONFIG_PLAT_SPRD */
 			if (event == FB_EVENT_BLANK)
-//				ilitek_tddi_sleep_handler(TP_RESUME);
+				ilitek_tddi_sleep_handler(TP_RESUME);
 			break;
 		default:
 			ipio_err("Unknown event, blank = %d\n", *blank);
