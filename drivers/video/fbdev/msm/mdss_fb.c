@@ -381,7 +381,7 @@ static void mdss_fb_set_bl_brightness(struct led_classdev *led_cdev,
 	}
 
 	bl_lvl = mdss_fb_brightness_to_bl_level(mfd->panel_info, value);
-	pr_debug("%s: value %u bl_lvl %u\n", __func__, value, bl_lvl);
+	pr_debug("%s: value %d bl_lvl %u\n", __func__, value, bl_lvl);
 
 	if (!IS_CALIB_MODE_BL(mfd) && (!mfd->ext_bl_ctrl || !value ||
 							!mfd->bl_level)) {
