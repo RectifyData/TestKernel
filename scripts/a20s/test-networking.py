@@ -160,7 +160,7 @@ require(re.search(
 # allocate and map all RX resources before programming or enabling channels.
 dxe_init = function_body(dxe, "wcn36xx_dxe_init")
 require(dxe_init.count("ret = wcn36xx_dxe_init_descs(") == 4 and
-        dxe_init.count("if (ret)\n\t\tgoto out_err;") == 6,
+        dxe_init.count("if (ret)\n\t\tgoto out_err;") == 7,
         "DXE init must check all four coherent descriptor-ring allocations and both RX buffer rings")
 require(dxe_init.count("ret = wcn36xx_dxe_ch_alloc_skb(") == 2,
         "DXE init must check both RX skb/DMA ring allocations")
