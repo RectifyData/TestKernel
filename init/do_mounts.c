@@ -10,6 +10,10 @@
 
 #include <linux/module.h>
 #include <linux/sched.h>
+#include <linux/errno.h>
+#include <linux/kdev_t.h>
+#include <linux/stat.h>
+#include <linux/syscalls.h>
 #include <linux/ctype.h>
 #include <linux/fd.h>
 #include <linux/tty.h>
@@ -549,6 +553,7 @@ void __init mount_root(void)
 void __init prepare_namespace(void)
 {
 	int is_floppy;
+	int err;
 
 	if (root_delay) {
 		printk(KERN_INFO "Waiting %d sec before mounting root device...\n",
@@ -600,7 +605,25 @@ void __init prepare_namespace(void)
 
 	mount_root();
 out:
-	devtmpfs_mount("dev");
+	/*
+	 * Android system-as-root boots may skip the supplied initramfs and
+	 * mount a read-only system image as /. Ensure /dev exists before
+	 * devtmpfs is mounted, then seed the console node (devtmpfs does not
+	 * create this special character device itself).
+	 */
+	err = sys_mkdir("dev", 0755);
+	if (err < 0 && err != -EEXIST)
+		pr_err("Failed to create /dev mountpoint: %d\n", err);
+
+	err = devtmpfs_mount("dev");
+	if (err < 0)
+		pr_err("Failed to mount devtmpfs at /dev: %d\n", err);
+
+	err = sys_mknod("dev/console", S_IFCHR | S_IRUSR | S_IWUSR,
+			new_encode_dev(MKDEV(5, 1)));
+	if (err < 0 && err != -EEXIST)
+		pr_err("Failed to create /dev/console: %d\n", err);
+
 	sys_mount(".", "/", NULL, MS_MOVE, NULL);
 	sys_chroot(".");
 }

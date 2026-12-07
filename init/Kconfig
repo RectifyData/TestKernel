@@ -88,6 +88,42 @@ config LOCALVERSION
 	  object and source tree, in that order.  Your total string can
 	  be a maximum of 64 characters.
 
+config A20S_ANDROID_510_UTS_COMPAT
+	bool "Experimental Android-visible Linux 5.10 release string"
+	depends on ARM64
+	depends on !A20S_ANDROID_61_UTS_COMPAT
+	default n
+	help
+	  Report the release string chosen below through uname and the UTS
+	  release, so userspace sees a 5.10 kernel. The actual source
+	  version, LINUX_VERSION_CODE, module vermagic, and build release
+	  remain unchanged. This does not implement missing kernel features
+	  or guarantee Android compatibility. Module loaders using uname to
+	  find modules may require an explicit path. Keep disabled for
+	  normal production builds. It cannot be combined with
+	  A20S_ANDROID_61_UTS_COMPAT.
+
+config A20S_ANDROID_510_UTS_RELEASE
+	string "Userspace-visible release string for the 5.10 compatibility profile"
+	depends on A20S_ANDROID_510_UTS_COMPAT
+	default "5.10.0-a20s-compat"
+	help
+	  Value reported by uname -r and /proc/version when
+	  A20S_ANDROID_510_UTS_COMPAT is enabled. It must start with "5.10"
+	  and fit in the 64-byte utsname release field.
+
+config A20S_ANDROID_61_UTS_COMPAT
+	bool "Experimental Android-visible Linux 6.1 release string"
+	depends on ARM64
+	default n
+	help
+	  Report 6.1.57-a20s-compat through uname and the UTS release.
+	  The actual source version, LINUX_VERSION_CODE, module vermagic,
+	  and build release remain unchanged. This does not implement
+	  missing kernel features or guarantee Android compatibility.
+	  Module loaders using uname to find modules may require an
+	  explicit path. Keep disabled for normal production builds.
+
 config LOCALVERSION_AUTO
 	bool "Automatically append version information to the version string"
 	default y

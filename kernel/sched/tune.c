@@ -1058,9 +1058,12 @@ sysctl_sched_cfs_boost_handler(struct ctl_table *table, int write,
 	if (ret || !write)
 		return ret;
 
-	if (sysctl_sched_cfs_boost < -100 || sysctl_sched_cfs_boost > 100)
+	/* sysctl_sched_cfs_boost is unsigned: compare as signed, otherwise
+	 * "< -100" is always true and every write returns -EINVAL.
+	 */
+	boost_pct = (int)sysctl_sched_cfs_boost;
+	if (boost_pct < -100 || boost_pct > 100)
 		return -EINVAL;
-	boost_pct = sysctl_sched_cfs_boost;
 
 	/*
 	 * Update threshold params for Performance Boost (B)

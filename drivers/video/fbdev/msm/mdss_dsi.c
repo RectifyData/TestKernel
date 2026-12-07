@@ -375,67 +375,7 @@ static int mdss_dsi_regulator_init(struct platform_device *pdev,
 static int mdss_dsi_panel_power_off(struct mdss_panel_data *pdata)
 {
 	int ret = 0;
-	struct mdss_dsi_ctrl_pdata *ctrl_pdata = NULL;
-
-	if (pdata == NULL) {
-		pr_err("%s: Invalid input data\n", __func__);
-		ret = -EINVAL;
-		goto end;
-	}
-
-	ctrl_pdata = container_of(pdata, struct mdss_dsi_ctrl_pdata,
-				panel_data);
-
-	//+bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
-	if (pdata->panel_info.panel_name_id != FT8006P_TIANMA_HDP_VIDEO_PANEL)
-		ret = mdss_dsi_panel_reset(pdata, 0);
-	//-bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
-
-	if (ret) {
-		pr_warn("%s: Panel reset failed. rc=%d\n", __func__, ret);
-		ret = 0;
-	}
-
-	if (gpio_is_valid(ctrl_pdata->vdd_ext_gpio)) {
-		ret = gpio_direction_output(
-			ctrl_pdata->vdd_ext_gpio, 0);
-		if (ret)
-			pr_err("%s: unable to set dir for vdd gpio\n",
-					__func__);
-	}
-	//+bug 600732, wangcong.wt, modify, 2020/11/11, Modify panel timming
-	if ((strncmp(pdata->panel_info.panel_name, "ft8006p", strlen("ft8006p")) == 0) ||
-        (strncmp(pdata->panel_info.panel_name, "ili9881h", strlen("ili9881h")) == 0) ||
-        (strncmp(pdata->panel_info.panel_name, "ili9882n", strlen("ili9882n")) == 0))
-		pr_debug("reset disable: pinctrl not do enabled\n");
-	else {
-		if (mdss_dsi_pinctrl_set_state(ctrl_pdata, false))
-			pr_debug("reset disable: pinctrl not enabled\n");
-	}
-	//-bug 600732, wangcong.wt, modify, 2020/11/11, Modify panel timming
-	ret = msm_mdss_enable_vreg(
-		ctrl_pdata->panel_power_data.vreg_config,
-		ctrl_pdata->panel_power_data.num_vreg, 0);
-	if (ret)
-		pr_err("%s: failed to disable vregs for %s\n",
-			__func__, __mdss_dsi_pm_name(DSI_PANEL_PM));
-	//+bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
-	if (pdata->panel_info.panel_name_id == FT8006P_TIANMA_HDP_VIDEO_PANEL) {
-		ret = mdss_dsi_ft_panel_reset(pdata, 0);
-
-		if (ret) {
-			pr_warn("%s: Panel reset failed. rc=%d\n", __func__, ret);
-			ret = 0;
-		}
-	}
-	//-bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
-end:
-	return ret;
-}
-
-static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
-{
-	int ret = 0;
+	int vdd_rc = 0;
 	struct mdss_dsi_ctrl_pdata *ctrl_pdata = NULL;
 
 	if (pdata == NULL) {
@@ -446,13 +386,69 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
 	ctrl_pdata = container_of(pdata, struct mdss_dsi_ctrl_pdata,
 				panel_data);
 
-	if (gpio_is_valid(ctrl_pdata->vdd_ext_gpio)) {
-		ret = gpio_direction_output(
-				ctrl_pdata->vdd_ext_gpio, 1);
-		usleep_range(3000, 4000); /* h/w recommended delay */
-		if (ret)
-			pr_err("%s: unable to set dir for vdd gpio\n",
-					__func__);
+	//+bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
+	if (pdata->panel_info.panel_name_id != FT8006P_TIANMA_HDP_VIDEO_PANEL) {
+		ret = mdss_dsi_panel_reset(pdata, 0);
+		if (ret) {
+			pr_warn("%s: Panel reset failed. rc=%d\n", __func__, ret);
+			ret = 0;
+		}
+	}
+	//-bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
+
+	vdd_rc = mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, false);
+
+	//+bug 600732, wangcong.wt, modify, 2020/11/11, Modify panel timming
+	if ((strncmp(pdata->panel_info.panel_name, "ft8006p", strlen("ft8006p")) == 0) ||
+	    (strncmp(pdata->panel_info.panel_name, "ili9881h", strlen("ili9881h")) == 0) ||
+	    (strncmp(pdata->panel_info.panel_name, "ili9882n", strlen("ili9882n")) == 0))
+		pr_debug("reset disable: pinctrl not do enabled\n");
+	else if (mdss_dsi_pinctrl_set_state(ctrl_pdata, false))
+		pr_debug("reset disable: pinctrl not enabled\n");
+	//-bug 600732, wangcong.wt, modify, 2020/11/11, Modify panel timming
+
+	ret = msm_mdss_enable_vreg(
+		ctrl_pdata->panel_power_data.vreg_config,
+		ctrl_pdata->panel_power_data.num_vreg, 0);
+	if (ret)
+		pr_err("%s: failed to disable vregs for %s\n",
+			__func__, __mdss_dsi_pm_name(DSI_PANEL_PM));
+	else
+		ret = vdd_rc;
+
+	//+bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
+	if (pdata->panel_info.panel_name_id == FT8006P_TIANMA_HDP_VIDEO_PANEL) {
+		int reset_rc = mdss_dsi_ft_panel_reset(pdata, 0);
+
+		if (reset_rc)
+			pr_warn("%s: Panel reset failed. rc=%d\n",
+				__func__, reset_rc);
+	}
+	//-bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
+
+	return ret;
+}
+
+
+static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
+{
+	int ret = 0;
+	int cleanup_rc;
+	struct mdss_dsi_ctrl_pdata *ctrl_pdata = NULL;
+
+	if (pdata == NULL) {
+		pr_err("%s: Invalid input data\n", __func__);
+		return -EINVAL;
+	}
+
+	ctrl_pdata = container_of(pdata, struct mdss_dsi_ctrl_pdata,
+				panel_data);
+
+	ret = mdss_dsi_panel_vdd_gpio_on(ctrl_pdata);
+	if (ret) {
+		pr_err("%s: failed to enable external panel supply, rc=%d\n",
+			__func__, ret);
+		return ret;
 	}
 
 	ret = msm_mdss_enable_vreg(
@@ -461,18 +457,19 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
 	if (ret) {
 		pr_err("%s: failed to enable vregs for %s\n",
 			__func__, __mdss_dsi_pm_name(DSI_PANEL_PM));
+		/* Keep GPIO ownership; the next power-on must not use it unclaimed. */
+		mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, false);
 		return ret;
 	}
 
 	/*
 	 * If continuous splash screen feature is enabled, then we need to
 	 * request all the GPIOs that have already been configured in the
-	 * bootloader. This needs to be done irresepective of whether
+	 * bootloader. This needs to be done irrespective of whether
 	 * the lp11_init flag is set or not.
 	 */
 	if (pdata->panel_info.cont_splash_enabled ||
-		!pdata->panel_info.mipi.lp11_init) {
-
+	    !pdata->panel_info.mipi.lp11_init) {
 		//+bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
 		if (pdata->panel_info.panel_name_id == FT8006P_TIANMA_HDP_VIDEO_PANEL)
 			ret = mdss_dsi_ft_panel_reset(pdata, 1);
@@ -482,13 +479,27 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
 			ret = mdss_dsi_panel_reset(pdata, 1);
 		}
 		//-bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
-		if (ret)
+
+		if (ret) {
 			pr_err("%s: Panel reset failed. rc=%d\n",
-					__func__, ret);
+				__func__, ret);
+			/* Generic reset unwinds its own GPIOs and VDD. */
+			if (pdata->panel_info.panel_name_id ==
+			    FT8006P_TIANMA_HDP_VIDEO_PANEL)
+				mdss_dsi_panel_vdd_gpio_off(ctrl_pdata, true);
+			cleanup_rc = msm_mdss_enable_vreg(
+				ctrl_pdata->panel_power_data.vreg_config,
+				ctrl_pdata->panel_power_data.num_vreg, 0);
+			if (cleanup_rc)
+				pr_err("%s: failed to roll back panel regulators, rc=%d\n",
+					__func__, cleanup_rc);
+			return ret;
+		}
 	}
 
 	return ret;
 }
+
 
 static int mdss_dsi_panel_power_lp(struct mdss_panel_data *pdata, int enable)
 {

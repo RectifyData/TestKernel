@@ -252,6 +252,8 @@ module_param_named(
 );
 
 static struct qpnp_pon *sys_reset_dev;
+static struct device *sec_powerkey_dev;
+static DEFINE_MUTEX(sec_powerkey_lock);
 static DEFINE_SPINLOCK(spon_list_slock);
 static LIST_HEAD(spon_dev_list);
 
@@ -2298,6 +2300,24 @@ static ssize_t sysfs_powerkey_onoff_show(struct device *dev,
 
 static DEVICE_ATTR(sec_powerkey_pressed, 0444, sysfs_powerkey_onoff_show, NULL);
 
+static void qpnp_pon_sec_powerkey_destroy(void)
+{
+	mutex_lock(&sec_powerkey_lock);
+	if (!sec_powerkey_dev) {
+		mutex_unlock(&sec_powerkey_lock);
+		return;
+	}
+
+	device_remove_file(sec_powerkey_dev, &dev_attr_sec_powerkey_pressed);
+#if defined(CONFIG_DRV_SAMSUNG)
+	sec_device_destroy(sec_powerkey_dev->devt);
+#else
+	device_destroy(sec_class, sec_powerkey_dev->devt);
+#endif
+	sec_powerkey_dev = NULL;
+	mutex_unlock(&sec_powerkey_lock);
+}
+
 static int read_gen2_pon_off_reason(struct qpnp_pon *pon, u16 *reason,
 					int *reason_index_offset)
 {
@@ -2385,7 +2405,6 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 	struct qpnp_pon *pon;
 	unsigned int base;
 	struct device_node *node = NULL;
-	struct device *sec_powerkey;
 	u32 delay = 0, s3_debounce = 0;
 	int rc, sys_reset, index;
 	int reason_index_offset = 0;
@@ -2811,30 +2830,24 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 	pon->resin_shutdown_disable = of_property_read_bool(pdev->dev.of_node,
 					"qcom,resin-shutdown-disable");
 
-#if defined(CONFIG_DRV_SAMSUNG)
-	sec_powerkey = sec_device_create(8, NULL, "sec_powerkey");
-#else
-	sec_powerkey = device_create(sec_class, NULL, 8, NULL, "sec_powerkey");
-#endif
-	if (IS_ERR(sec_powerkey)) {
-		pr_err("Failed to create device(sec_powerkey)!\n");
-	} else {
-		rc = device_create_file(sec_powerkey, &dev_attr_sec_powerkey_pressed);
-		if (rc) {
-			pr_err("Failed to create device file in sysfs entries(%s)!\n",
-				dev_attr_sec_powerkey_pressed.attr.name);
-		}
-		dev_set_drvdata(sec_powerkey, pon);
+#ifdef CONFIG_SEC_BSP
+	/*
+	 * Secondary PMICs may have no PON key configuration. Do not
+	 * dispatch synthetic input events for lines that have no config.
+	 */
+	if (qpnp_get_cfg(pon, PON_RESIN)) {
+		rc = qpnp_pon_input_dispatch(pon, PON_RESIN);
+		if (rc)
+			dev_err(&pon->pdev->dev,
+				"Unable to send resin input event: %d\n", rc);
 	}
 
-#ifdef CONFIG_SEC_BSP
-	rc = qpnp_pon_input_dispatch(pon, PON_RESIN);
-	if (rc)
-		dev_err(&pon->pdev->dev, "Unable to send input event\n");
-
-	rc = qpnp_pon_input_dispatch(pon, PON_KPDPWR);
-	if (rc)
-		dev_err(&pon->pdev->dev, "Unable to send input event\n");
+	if (qpnp_get_cfg(pon, PON_KPDPWR)) {
+		rc = qpnp_pon_input_dispatch(pon, PON_KPDPWR);
+		if (rc)
+			dev_err(&pon->pdev->dev,
+				"Unable to send power-key input event: %d\n", rc);
+	}
 #endif
 
 	rc = device_create_file(&pdev->dev, &dev_attr_debounce_us);
@@ -2869,8 +2882,48 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 
 	//bug438403,wuyuexiu_wt,add,2019/4/16,add hardware id
 	probe_hardwareid_and_set();
-	printk("Add qpnp_pon_probe end\n");
 
+	/* sec_powerkey is a global sysfs name; only the primary PMIC
+	 * may create it.  Secondary PON devices otherwise collide with
+	 * the first device during multi-PMIC probe.
+	 */
+	if (sys_reset_dev == pon) {
+		mutex_lock(&sec_powerkey_lock);
+		if (!sec_powerkey_dev) {
+#if defined(CONFIG_DRV_SAMSUNG)
+			sec_powerkey_dev = sec_device_create(8, pon, "sec_powerkey");
+#else
+			sec_powerkey_dev = device_create(sec_class, NULL, 8, pon,
+							 "sec_powerkey");
+#endif
+			if (IS_ERR_OR_NULL(sec_powerkey_dev)) {
+				dev_err(&pdev->dev,
+					"Failed to create device(sec_powerkey)\n");
+				sec_powerkey_dev = NULL;
+			} else {
+				rc = device_create_file(
+							sec_powerkey_dev,
+							&dev_attr_sec_powerkey_pressed);
+				if (rc) {
+					dev_err(&pdev->dev,
+						"Failed to create sec_powerkey sysfs file: %d\n",
+						rc);
+#if defined(CONFIG_DRV_SAMSUNG)
+					sec_device_destroy(sec_powerkey_dev->devt);
+#else
+					device_destroy(sec_class,
+						       sec_powerkey_dev->devt);
+#endif
+					sec_powerkey_dev = NULL;
+				} else {
+					dev_set_drvdata(sec_powerkey_dev, pon);
+				}
+			}
+		}
+		mutex_unlock(&sec_powerkey_lock);
+	}
+
+	dev_info(&pdev->dev, "Add qpnp_pon_probe end\n");
 	qpnp_pon_debugfs_init(pdev);
 	return 0;
 
@@ -2891,6 +2944,10 @@ static int qpnp_pon_remove(struct platform_device *pdev)
 
 	if (pon->pon_input)
 		input_unregister_device(pon->pon_input);
+	if (sys_reset_dev == pon) {
+		qpnp_pon_sec_powerkey_destroy();
+		sys_reset_dev = NULL;
+	}
 	qpnp_pon_debugfs_remove(pdev);
 	if (pon->is_spon) {
 		spin_lock_irqsave(&spon_list_slock, flags);

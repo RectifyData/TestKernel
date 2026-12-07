@@ -729,3 +729,11 @@ config TCP_MD5SIG
 	  on the Internet.
 
 	  If unsure, say N.
+
+config TCP_ULP
+	bool
+	default y
+	help
+	  This is the ULP (Upper Layer Protocol) Framework for TCP. It is
+	  used for plugging TCP congestion control modules and TCP ULP
+	  (Upper Layer Protocol) modules.

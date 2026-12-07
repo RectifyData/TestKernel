@@ -41,7 +41,8 @@ static struct msm_sensor_ctrl_t *g_sctrl[MAX_CAMERAS];
 #define samsung_dcam_cal
 #ifdef samsung_dcam_cal
 static struct device_attribute dev_attr_dcam_cal;
-struct class *dcam_class;
+static struct class *dcam_class;
+static struct device *dcam_device;
 static int8_t cam_num = 0;
 #endif
 
@@ -1810,7 +1811,8 @@ static ssize_t show_dcam_cal(struct device *dev, struct device_attribute *attr, 
 		return snprintf(buf, PAGE_SIZE, "%s\n","0");
 }
 //-bug 600732,huangguoyong.wt, add,2020/11/16,86118 project camera kernel code for bring up(dual camera)
-static DEVICE_ATTR(dcam_cal, 0664, show_dcam_cal, NULL);
+/* Read-only: show_dcam_cal has no store callback. */
+static DEVICE_ATTR(dcam_cal, 0444, show_dcam_cal, NULL);
 #endif
 static int32_t msm_sensor_driver_platform_probe(struct platform_device *pdev)
 {
@@ -1948,52 +1950,84 @@ static struct i2c_driver msm_sensor_driver_i2c = {
 #ifdef samsung_dcam_cal
 int samsung_dcam_cal_node_create(void)
 {
-	int32_t rc_1 = 0;
-	struct device *dcam_device;
+	int rc;
+
+	if (dcam_device)
+		return 0;
 
 	dcam_class = class_create(THIS_MODULE, "dcam");
-	//if (IS_ERR(dcam_class))
-		pr_err("kzalloc for tp_gesture_device failed!\n");
+	if (IS_ERR(dcam_class)) {
+		rc = PTR_ERR(dcam_class);
+		dcam_class = NULL;
+		pr_err("Failed to create dcam class: %d\n", rc);
+		return rc;
+	}
 
-    dcam_device = kzalloc(sizeof(struct device), GFP_KERNEL);
+	/* device_create() allocates and registers the struct device. */
+	dcam_device = device_create(dcam_class, NULL, 0, NULL, "dcam_cal");
+	if (IS_ERR(dcam_device)) {
+		rc = PTR_ERR(dcam_device);
+		dcam_device = NULL;
+		class_destroy(dcam_class);
+		dcam_class = NULL;
+		pr_err("Failed to create dcam_cal device: %d\n", rc);
+		return rc;
+	}
 
-    if (!dcam_device) {
-    	pr_err("kzalloc for tp_gesture_device failed!\n");
-     //   return -ENOMEM;
-    }
-    dcam_device = device_create(dcam_class, NULL, 0, NULL, "dcam_cal");
-    if (rc_1){
-        pr_err("device_register for tp_gesture failed!\n");
-    }
-	rc_1 = device_create_file(dcam_device, &dev_attr_dcam_cal);
-    if (rc_1 < 0){
-        pr_err("failed: dual camera sys");
-        kfree(dcam_device);//bug 621371,jiaozhibin.wt,add,2021/01/19,86116 project fix resource leak
-    }
-    return rc_1;
+	rc = device_create_file(dcam_device, &dev_attr_dcam_cal);
+	if (rc) {
+		pr_err("Failed to create dcam_cal sysfs file: %d\n", rc);
+		device_destroy(dcam_class, dcam_device->devt);
+		dcam_device = NULL;
+		class_destroy(dcam_class);
+		dcam_class = NULL;
+		return rc;
+	}
 
+	return 0;
+}
+
+static void samsung_dcam_cal_node_destroy(void)
+{
+	if (dcam_device) {
+		device_remove_file(dcam_device, &dev_attr_dcam_cal);
+		device_destroy(dcam_class, dcam_device->devt);
+		dcam_device = NULL;
+	}
+
+	if (dcam_class) {
+		class_destroy(dcam_class);
+		dcam_class = NULL;
+	}
 }
 #endif
 //-bug 600732,huangguoyong.wt, add,2020/11/16,86118 project camera kernel code for bring up(dual camera)
 static int __init msm_sensor_driver_init(void)
 {
-	int32_t rc = 0;
-//+bug 600732,huangguoyong.wt, add,2020/11/16,86118 project camera kernel code for bring up(dual camera)
-#ifdef samsung_dcam_cal
-	int32_t ret = 0;
-	ret = samsung_dcam_cal_node_create();
-#endif
-//-bug 600732,huangguoyong.wt, add,2020/11/16,86118 project camera kernel code for bring up(dual camera)
+	int rc;
+
 	CDBG("%s Enter\n", __func__);
 	rc = platform_driver_register(&msm_sensor_platform_driver);
-	if (rc)
+	if (rc) {
 		pr_err("%s platform_driver_register failed rc = %d",
 			__func__, rc);
-	rc = i2c_add_driver(&msm_sensor_driver_i2c);
-	if (rc)
-		pr_err("%s i2c_add_driver failed rc = %d",  __func__, rc);
+		return rc;
+	}
 
-	return rc;
+	rc = i2c_add_driver(&msm_sensor_driver_i2c);
+	if (rc) {
+		pr_err("%s i2c_add_driver failed rc = %d", __func__, rc);
+		platform_driver_unregister(&msm_sensor_platform_driver);
+		return rc;
+	}
+
+#ifdef samsung_dcam_cal
+	rc = samsung_dcam_cal_node_create();
+	if (rc)
+		pr_warn("Unable to create optional dcam_cal sysfs node: %d\n",
+			rc);
+#endif
+	return 0;
 }
 
 static void __exit msm_sensor_driver_exit(void)
@@ -2001,6 +2035,9 @@ static void __exit msm_sensor_driver_exit(void)
 	CDBG("Enter");
 	platform_driver_unregister(&msm_sensor_platform_driver);
 	i2c_del_driver(&msm_sensor_driver_i2c);
+#ifdef samsung_dcam_cal
+	samsung_dcam_cal_node_destroy();
+#endif
 }
 
 module_init(msm_sensor_driver_init);

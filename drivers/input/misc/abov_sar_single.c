@@ -1044,8 +1044,9 @@ static int abov_fw_update(bool force)
 	const struct firmware *fw = NULL;
 	char fw_name[32] = {0};
 
-	strlcpy(fw_name, this->board->fw_name, NAME_MAX);
-	strlcat(fw_name, ".BIN", NAME_MAX);
+	if (strlcpy(fw_name, this->board->fw_name, sizeof(fw_name)) >= sizeof(fw_name) ||
+	    strlcat(fw_name, ".BIN", sizeof(fw_name)) >= sizeof(fw_name))
+		return -ENAMETOOLONG;
 	rc = request_firmware(&fw, fw_name, this->pdev);
 	if (rc < 0) {
 		read_register(this, ABOV_VERSION_REG, &fw_version);
@@ -1059,6 +1060,13 @@ static int abov_fw_update(bool force)
 		read_register(this, ABOV_VERSION_REG, &fw_version);
 		read_register(this, ABOV_MODELNO_REG, &fw_modelno);
 		LOG_INFO("In phone fw_version=%d,fw_modelno=0x%x, \n", fw_version, fw_modelno);
+	}
+
+	/* Reject truncated, unaligned or address-wrapping images before erase. */
+	if (fw->size <= 32 || (fw->size - 32) % 32 ||
+	    fw->size - 32 > 0x10000 - 0x800) {
+		rc = -EINVAL;
+		goto rel_fw;
 	}
 
 	fw_file_modeno = fw->data[1];
@@ -1244,7 +1252,10 @@ static int abov_probe(struct i2c_client *client, const struct i2c_device_id *id)
 		return -EIO;
 	}
 
-	pplatData = kzalloc(sizeof(pplatData), GFP_KERNEL);
+	/* pplatData is a pointer (pabov_platform_data_t): size the
+	 * allocation by the struct, not by the pointer.
+	 */
+	pplatData = kzalloc(sizeof(*pplatData), GFP_KERNEL);
 	if (!pplatData) {
 		LOG_DBG("platform data is required!\n");
 		return -EINVAL;

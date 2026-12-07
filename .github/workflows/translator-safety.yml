@@ -2,7 +2,7 @@ name: Translator safety checks
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, a20s-modern-backports]
     paths:
       - '.github/workflows/translator-safety.yml'
       - '.github/workflows/patch-device-boot.yml'

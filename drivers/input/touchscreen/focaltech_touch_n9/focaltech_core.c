@@ -1815,17 +1815,18 @@ static int fts_ts_probe(struct spi_device *spi)
 	//return 0;
 	
 	cmdline_fts_tp = strstr(saved_command_line,"ft8006p_");
-	FTS_INFO("cmdline_fts_tp= %s",cmdline_fts_tp);
+	FTS_INFO("cmdline_fts_tp= %s",
+		cmdline_fts_tp ? cmdline_fts_tp : "(absent)");
 	if (cmdline_fts_tp == NULL){
 		FTS_ERROR("get fts,ft8006p_fail,this is not focal tp");
-		return -ENOMEM;
+		return -ENODEV;
 		}
 	module_name = cmdline_fts_tp + strlen("ft8006p_");
 	FTS_INFO("module_name= %s",module_name);
 
 	if(strncmp(module_name,"tianma_hdp_video",strlen("tianma_hdp_video"))!= 0){
 		FTS_INFO("is not focal TP \n");
-		return -ENOMEM;
+		return -ENODEV;
 		}
     spi->mode = SPI_MODE_1;
     spi->bits_per_word = 8;

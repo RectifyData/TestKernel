@@ -444,6 +444,10 @@ struct mdss_dsi_ctrl_pdata {
 	int mode_gpio;
 	int intf_mux_gpio;
 	bool bklt_en_gpio_invert;
+	/* Track GPIO requests across panel power/reset transitions. */
+	bool panel_reset_gpios_requested;
+	bool vdd_ext_gpio_requested;
+	bool intf_mux_gpio_requested;
 	int lcd_mode_sel_gpio;
 	int bklt_ctrl;	/* backlight ctrl */
 	enum dsi_ctrl_op_mode bklt_dcs_op_mode; /* backlight dcs ctrl mode */
@@ -643,6 +647,9 @@ int mdss_dsi_pre_clkon_cb(void *priv,
 			  enum mdss_dsi_lclk_type l_type,
 			  enum mdss_dsi_clk_state new_state);
 int mdss_dsi_panel_reset(struct mdss_panel_data *pdata, int enable);
+int mdss_dsi_panel_vdd_gpio_on(struct mdss_dsi_ctrl_pdata *ctrl_pdata);
+int mdss_dsi_panel_vdd_gpio_off(struct mdss_dsi_ctrl_pdata *ctrl_pdata,
+				bool release);
 //bug 600732, wangcong.wt, modify, 2020/11/11, Modify ft8006p tianma timming sequence
 int mdss_dsi_ft_panel_reset(struct mdss_panel_data *pdata, int enable);
 void mdss_dsi_phy_disable(struct mdss_dsi_ctrl_pdata *ctrl);

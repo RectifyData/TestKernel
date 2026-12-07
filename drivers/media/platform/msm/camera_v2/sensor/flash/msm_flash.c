@@ -27,7 +27,6 @@
 DEFINE_MSM_MUTEX(msm_flash_mutex);
 
 static struct v4l2_file_operations msm_flash_v4l2_subdev_fops;
-static struct led_trigger *torch_trigger;
 
 static const struct of_device_id msm_flash_dt_match[] = {
 	{.compatible = "qcom,camera-flash", .data = NULL},
@@ -60,77 +59,83 @@ static struct msm_camera_i2c_fn_t msm_sensor_cci_func_tbl = {
 #define SS_FLASH_LEVEL
 #ifdef SS_FLASH_LEVEL
 static struct device_attribute dev_attr_rear_flash;
-struct class *level_class;
-struct msm_flash_ctrl_t *my_flash_ctrl = NULL;
+static struct class *level_class;
+static struct device *level_device;
 static int32_t flash_level = 0;
 #endif
 //--bug 600732,jiaozhibin.wt,modify,2020/12/21,86117 project for add flash node
 
 static void msm_torch_brightness_set(struct led_classdev *led_cdev,
-				enum led_brightness value)
+				     enum led_brightness value)
 {
-	if (!torch_trigger) {
+	struct msm_flash_torch_led *torch_led =
+		container_of(led_cdev, struct msm_flash_torch_led, cdev);
+
+	if (!torch_led->trigger) {
 		pr_err("No torch trigger found, can't set brightness\n");
 		return;
 	}
 
-	led_trigger_event(torch_trigger, value);
-};
+	led_trigger_event(torch_led->trigger, value);
+}
 
-static struct led_classdev msm_torch_led[MAX_LED_TRIGGERS] = {
-	{
-		.name		= "torch-light0",
-		.brightness_set	= msm_torch_brightness_set,
-		.brightness	= LED_OFF,
-	},
-	{
-		.name		= "torch-light1",
-		.brightness_set	= msm_torch_brightness_set,
-		.brightness	= LED_OFF,
-	},
-	{
-		.name		= "torch-light2",
-		.brightness_set	= msm_torch_brightness_set,
-		.brightness	= LED_OFF,
-	},
-};
+static void msm_torch_destroy_classdev(struct msm_flash_ctrl_t *fctrl)
+{
+	if (!fctrl)
+		return;
+
+	while (fctrl->torch_leds_registered) {
+		unsigned int i = --fctrl->torch_leds_registered;
+
+		led_classdev_unregister(&fctrl->torch_led[i].cdev);
+		fctrl->torch_led[i].trigger = NULL;
+	}
+}
 
 static int32_t msm_torch_create_classdev(struct platform_device *pdev,
-				void *data)
+					 void *data)
 {
-	int32_t rc = 0;
-	int32_t i = 0;
-	struct msm_flash_ctrl_t *fctrl =
-		(struct msm_flash_ctrl_t *)data;
+	struct msm_flash_ctrl_t *fctrl = data;
+	unsigned int i;
+	int rc = 0;
 
-	if (!fctrl) {
-		pr_err("Invalid fctrl\n");
+	if (!fctrl)
 		return -EINVAL;
-	}
+	if (fctrl->torch_num_sources > MAX_LED_TRIGGERS)
+		return -EINVAL;
 
 	for (i = 0; i < fctrl->torch_num_sources; i++) {
-		if (fctrl->torch_trigger[i]) {
-			torch_trigger = fctrl->torch_trigger[i];
-			CDBG("%s:%d msm_torch_brightness_set for torch %d",
-				__func__, __LINE__, i);
-			msm_torch_brightness_set(&msm_torch_led[i],
-				LED_OFF);
+		struct msm_flash_torch_led *torch_led = &fctrl->torch_led[i];
 
-			rc = led_classdev_register(&pdev->dev,
-				&msm_torch_led[i]);
-			if (rc) {
-				pr_err("Failed to register %d led dev. rc = %d\n",
-						i, rc);
-				return rc;
-			}
-		} else {
-			pr_err("Invalid fctrl->torch_trigger[%d]\n", i);
-			return -EINVAL;
+		if (!fctrl->torch_trigger[i]) {
+			dev_err(&pdev->dev, "Invalid torch trigger %u\n", i);
+			rc = -EINVAL;
+			goto err_unregister;
 		}
+
+		snprintf(torch_led->name, sizeof(torch_led->name),
+			 "torch-light%u", i);
+		torch_led->trigger = fctrl->torch_trigger[i];
+		torch_led->cdev.name = torch_led->name;
+		torch_led->cdev.brightness_set = msm_torch_brightness_set;
+		torch_led->cdev.brightness = LED_OFF;
+
+		rc = led_classdev_register(&pdev->dev, &torch_led->cdev);
+		if (rc) {
+			dev_err(&pdev->dev,
+				"Failed to register torch LED %u: %d\n", i, rc);
+			torch_led->trigger = NULL;
+			goto err_unregister;
+		}
+		fctrl->torch_leds_registered++;
 	}
 
 	return 0;
-};
+
+err_unregister:
+	msm_torch_destroy_classdev(fctrl);
+	return rc;
+}
 
 static int32_t msm_flash_get_subdev_id(
 	struct msm_flash_ctrl_t *flash_ctrl, void *arg)
@@ -437,7 +442,7 @@ static int32_t msm_flash_off(struct msm_flash_ctrl_t *flash_ctrl,
 
 //++bug 600732,jiaozhibin.wt,modify,2020/12/21,86117 project for add flash node
 #ifdef SS_FLASH_LEVEL
-        flash_level = 0;
+        WRITE_ONCE(flash_level, 0);
 #endif
 //--bug 600732,jiaozhibin.wt,modify,2020/12/21,86117 project for add flash node
 
@@ -961,9 +966,12 @@ static int32_t msm_flash_get_pmic_source_info(
 		if (!rc) {
 			CDBG("switch trigger %s\n",
 				fctrl->switch_trigger_name);
-			led_trigger_register_simple(
-				fctrl->switch_trigger_name,
-				&fctrl->switch_trigger);
+			led_trigger_register_simple(fctrl->switch_trigger_name,
+			&fctrl->switch_trigger);
+			if (!fctrl->switch_trigger) {
+				pr_err("failed to register switch LED trigger\n");
+				return -EIO;
+			}
 		}
 	}
 
@@ -1047,9 +1055,12 @@ static int32_t msm_flash_get_pmic_source_info(
 			CDBG("max_current[%d] %d\n",
 				i, fctrl->flash_op_current[i]);
 
-			led_trigger_register_simple(
-				fctrl->flash_trigger_name[i],
+			led_trigger_register_simple(fctrl->flash_trigger_name[i],
 				&fctrl->flash_trigger[i]);
+			if (!fctrl->flash_trigger[i]) {
+				pr_err("failed to register flash LED trigger %u\n", i);
+				return -EIO;
+			}
 		}
 		if (fctrl->flash_driver_type == FLASH_DRIVER_DEFAULT)
 			fctrl->flash_driver_type = FLASH_DRIVER_PMIC;
@@ -1122,9 +1133,12 @@ static int32_t msm_flash_get_pmic_source_info(
 			CDBG("max_current[%d] %d\n",
 				i, fctrl->torch_op_current[i]);
 
-			led_trigger_register_simple(
-				fctrl->torch_trigger_name[i],
+			led_trigger_register_simple(fctrl->torch_trigger_name[i],
 				&fctrl->torch_trigger[i]);
+			if (!fctrl->torch_trigger[i]) {
+				pr_err("failed to register torch LED trigger %u\n", i);
+				return -EIO;
+			}
 		}
 		if (fctrl->flash_driver_type == FLASH_DRIVER_DEFAULT)
 			fctrl->flash_driver_type = FLASH_DRIVER_PMIC;
@@ -1304,141 +1318,308 @@ static int32_t msm_flash_level(
 }
 
 
-static ssize_t show_rear_flash(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t show_rear_flash(struct device *dev,
+		struct device_attribute *attr, char *buf)
 {
-        printk("wingtech show_rear_flash");
-        return snprintf(buf, PAGE_SIZE, "%d\n",flash_level);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", READ_ONCE(flash_level));
 }
-static ssize_t store_rear_flash(struct device *dev, struct device_attribute *attr, const char *buf, size_t cont)
+
+static ssize_t store_rear_flash(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
 {
-	int32_t temp = 0;
-	char *pvalue=NULL;
-	temp = simple_strtol(buf, &pvalue, 0);
-	printk("wingtech store_rear_flash : %d", temp);
-	if(temp == flash_level){
-		printk("wingtech same brightness level");
-		return cont;
+	struct msm_flash_ctrl_t *flash_ctrl = dev_get_drvdata(dev);
+	int32_t temp;
+	int rc;
+
+	if (!flash_ctrl)
+		return -ENODEV;
+
+	rc = kstrtoint(buf, 0, &temp);
+	if (rc)
+		return rc;
+
+	if (flash_ctrl->flash_mutex)
+		mutex_lock(flash_ctrl->flash_mutex);
+	if (temp == READ_ONCE(flash_level)) {
+		if (flash_ctrl->flash_mutex)
+			mutex_unlock(flash_ctrl->flash_mutex);
+		return count;
 	}
-	else if((temp == 1001) || (temp  == 1)){
-		msm_flash_level(my_flash_ctrl, 12);
-		printk("wingtech 12");
+
+	switch (temp) {
+	case 1:
+	case 1001:
+		msm_flash_level(flash_ctrl, 12);
+		break;
+	case 2:
+	case 1002:
+		msm_flash_level(flash_ctrl, 25);
+		break;
+	case 3:
+	case 1003:
+		msm_flash_level(flash_ctrl, 35);
+		break;
+	case 5:
+	case 1005:
+		msm_flash_level(flash_ctrl, 50);
+		break;
+	case 7:
+	case 1007:
+		msm_flash_level(flash_ctrl, 65);
+		break;
+	default:
+		msm_flash_off(flash_ctrl, NULL);
+		break;
 	}
-	else if((temp == 1002) || (temp  == 2)){
-		msm_flash_level(my_flash_ctrl, 25);
-		printk("wingtech 25");
-	}
-	else if((temp == 1003) || (temp == 3)){
-		msm_flash_level(my_flash_ctrl, 35);
-		printk("wingtech 35");
-	}
-	else if((temp == 1005) || (temp == 5)){
-		msm_flash_level(my_flash_ctrl, 50);
-		printk("wingtech 50");
-	}
-	else if((temp == 1007) || (temp == 7)){
-		msm_flash_level(my_flash_ctrl, 65);
-		printk("wingtech 65");
-	}
-	else {
-		msm_flash_off(my_flash_ctrl, 0);
-		printk("wingtech off");
-	}
-	flash_level = temp;
-	return cont;
+
+	WRITE_ONCE(flash_level, temp);
+	if (flash_ctrl->flash_mutex)
+		mutex_unlock(flash_ctrl->flash_mutex);
+	return count;
 }
 
 static DEVICE_ATTR(rear_flash, 0664, show_rear_flash, store_rear_flash);
 
-int samsung_flash_level_node_create(void)
+DEFINE_MSM_MUTEX(level_device_lock);
+
+static int samsung_flash_level_node_create(struct msm_flash_ctrl_t *flash_ctrl)
 {
-        int32_t rc = 0;
-        struct device *level_device;
+	int rc;
 
-        level_class = class_create(THIS_MODULE, "camera");
-                pr_err("kzalloc for tp_gesture_device failed!\n");
-        level_device = kzalloc(sizeof(struct device), GFP_KERNEL);
+	if (!flash_ctrl)
+		return -EINVAL;
 
-        if (!level_device) {
-                pr_err("kzalloc for tp_gesture_device failed!\n");
-        }
+	mutex_lock(&level_device_lock);
+	if (level_device) {
+		rc = dev_get_drvdata(level_device) == flash_ctrl ? 0 : -EBUSY;
+		goto out_unlock;
+	}
 
-        level_device = device_create(level_class, NULL, 0, NULL, "flash");
-        if (rc){
-                pr_err("device_register for tp_gesture failed!\n");
-        }
-        rc = device_create_file(level_device, &dev_attr_rear_flash);
-        if (rc < 0){
-                pr_err("failed: dual camera sys");
-                kfree(level_device);//bug 621311,jiaozhibin.wt,add,2021/01/19,86117 project for fix resource leak
-        }
-        return rc;
+	level_class = class_create(THIS_MODULE, "camera");
+	if (IS_ERR(level_class)) {
+		rc = PTR_ERR(level_class);
+		level_class = NULL;
+		goto out_unlock;
+	}
+
+	level_device = device_create(level_class, NULL, 0, flash_ctrl, "flash");
+	if (IS_ERR(level_device)) {
+		rc = PTR_ERR(level_device);
+		level_device = NULL;
+		class_destroy(level_class);
+		level_class = NULL;
+		goto out_unlock;
+	}
+
+	rc = device_create_file(level_device, &dev_attr_rear_flash);
+	if (rc) {
+		device_destroy(level_class, level_device->devt);
+		level_device = NULL;
+		class_destroy(level_class);
+		level_class = NULL;
+	}
+
+out_unlock:
+	mutex_unlock(&level_device_lock);
+	return rc;
 }
+
+static void samsung_flash_level_node_destroy(struct msm_flash_ctrl_t *flash_ctrl)
+{
+	mutex_lock(&level_device_lock);
+	if (level_device && dev_get_drvdata(level_device) == flash_ctrl) {
+		device_remove_file(level_device, &dev_attr_rear_flash);
+		device_destroy(level_class, level_device->devt);
+		level_device = NULL;
+		class_destroy(level_class);
+		level_class = NULL;
+		WRITE_ONCE(flash_level, 0);
+	}
+	mutex_unlock(&level_device_lock);
+}
+
 #endif
 //--bug 600732,jiaozhibin.wt,modify,2020/12/21,86117 project for add flash node
 
-static int32_t msm_flash_platform_probe(struct platform_device *pdev)
+static void msm_flash_put_dt_data(struct msm_flash_ctrl_t *flash_ctrl)
 {
-	int32_t rc = 0;
-	struct msm_flash_ctrl_t *flash_ctrl = NULL;
-	struct msm_camera_cci_client *cci_client = NULL;
+	struct led_trigger *trigger;
+	unsigned int i, j;
+	bool duplicate;
 
-	CDBG("Enter");
-	if (!pdev->dev.of_node) {
-		pr_err("of_node NULL\n");
-		return -EINVAL;
+	if (!flash_ctrl)
+		return;
+
+	for (i = 0; i < MAX_LED_TRIGGERS; i++) {
+		trigger = flash_ctrl->flash_trigger[i];
+		if (!trigger)
+			continue;
+
+		duplicate = false;
+		for (j = 0; j < i; j++) {
+			if (flash_ctrl->flash_trigger[j] == trigger) {
+				duplicate = true;
+				break;
+			}
+		}
+		if (!duplicate)
+			led_trigger_unregister_simple(trigger);
 	}
 
-	flash_ctrl = kzalloc(sizeof(struct msm_flash_ctrl_t), GFP_KERNEL);
+	for (i = 0; i < MAX_LED_TRIGGERS; i++) {
+		trigger = flash_ctrl->torch_trigger[i];
+		if (!trigger)
+			continue;
+
+		duplicate = false;
+		for (j = 0; j < MAX_LED_TRIGGERS; j++) {
+			if (flash_ctrl->flash_trigger[j] == trigger) {
+				duplicate = true;
+				break;
+			}
+		}
+		for (j = 0; !duplicate && j < i; j++) {
+			if (flash_ctrl->torch_trigger[j] == trigger) {
+				duplicate = true;
+				break;
+			}
+		}
+		if (!duplicate)
+			led_trigger_unregister_simple(trigger);
+	}
+
+	trigger = flash_ctrl->switch_trigger;
+	if (trigger) {
+		duplicate = false;
+		for (i = 0; i < MAX_LED_TRIGGERS; i++) {
+			if (flash_ctrl->flash_trigger[i] == trigger ||
+				flash_ctrl->torch_trigger[i] == trigger) {
+				duplicate = true;
+				break;
+			}
+		}
+		if (!duplicate)
+			led_trigger_unregister_simple(trigger);
+	}
+
+	memset(flash_ctrl->flash_trigger, 0,
+	       sizeof(flash_ctrl->flash_trigger));
+	memset(flash_ctrl->torch_trigger, 0,
+	       sizeof(flash_ctrl->torch_trigger));
+	flash_ctrl->switch_trigger = NULL;
+
+	if (flash_ctrl->power_info.gpio_conf) {
+		kfree(flash_ctrl->power_info.gpio_conf->gpio_num_info);
+		kfree(flash_ctrl->power_info.gpio_conf->cam_gpio_req_tbl);
+		kfree(flash_ctrl->power_info.gpio_conf);
+		flash_ctrl->power_info.gpio_conf = NULL;
+	}
+}
+
+static int msm_flash_platform_remove(struct platform_device *pdev)
+{
+	struct msm_flash_ctrl_t *flash_ctrl = platform_get_drvdata(pdev);
+
+	if (!flash_ctrl)
+		return 0;
+
+#ifdef SS_FLASH_LEVEL
+	samsung_flash_level_node_destroy(flash_ctrl);
+#endif
+
+	/* Stop new V4L2 requests before releasing the controller. */
+	if (flash_ctrl->subdev_registered) {
+		msm_sd_unregister(&flash_ctrl->msm_sd);
+		flash_ctrl->subdev_registered = false;
+	}
+
+	if (flash_ctrl->media_entity_initialized) {
+		media_entity_cleanup(&flash_ctrl->msm_sd.sd.entity);
+		flash_ctrl->media_entity_initialized = false;
+	}
+
+	if (flash_ctrl->flash_mutex)
+		mutex_lock(flash_ctrl->flash_mutex);
+	msm_flash_off(flash_ctrl, NULL);
+	if (flash_ctrl->flash_state != MSM_CAMERA_FLASH_RELEASE &&
+		flash_ctrl->func_tbl &&
+		flash_ctrl->func_tbl->camera_flash_release)
+		flash_ctrl->func_tbl->camera_flash_release(flash_ctrl);
+	if (flash_ctrl->flash_mutex)
+		mutex_unlock(flash_ctrl->flash_mutex);
+
+	msm_torch_destroy_classdev(flash_ctrl);
+	msm_flash_put_dt_data(flash_ctrl);
+
+	kfree(flash_ctrl->flash_i2c_client.cci_client);
+	flash_ctrl->flash_i2c_client.cci_client = NULL;
+	platform_set_drvdata(pdev, NULL);
+	kfree(flash_ctrl);
+	return 0;
+}
+
+static int32_t msm_flash_platform_probe(struct platform_device *pdev)
+{
+#ifdef SS_FLASH_LEVEL
+	int node_rc;
+#endif
+	int32_t rc;
+	struct msm_flash_ctrl_t *flash_ctrl;
+	struct msm_camera_cci_client *cci_client;
+
+	if (!pdev->dev.of_node)
+		return -EINVAL;
+
+	flash_ctrl = kzalloc(sizeof(*flash_ctrl), GFP_KERNEL);
 	if (!flash_ctrl)
 		return -ENOMEM;
 
-	memset(flash_ctrl, 0, sizeof(struct msm_flash_ctrl_t));
-
 	flash_ctrl->pdev = pdev;
+	flash_ctrl->flash_state = MSM_CAMERA_FLASH_RELEASE;
+	platform_set_drvdata(pdev, flash_ctrl);
 
 	rc = msm_flash_get_dt_data(pdev->dev.of_node, flash_ctrl);
-	if (rc < 0) {
-		pr_err("%s:%d msm_flash_get_dt_data failed\n",
-			__func__, __LINE__);
-		kfree(flash_ctrl);
-		return -EINVAL;
-	}
-	if (flash_ctrl->flash_driver_type == FLASH_DRIVER_GPIO)
-		platform_set_drvdata(pdev, flash_ctrl);
+	if (rc < 0)
+		goto err_probe;
 
-	flash_ctrl->flash_state = MSM_CAMERA_FLASH_RELEASE;
-	flash_ctrl->power_info.dev = &flash_ctrl->pdev->dev;
+	flash_ctrl->power_info.dev = &pdev->dev;
 	flash_ctrl->flash_device_type = MSM_CAMERA_PLATFORM_DEVICE;
 	flash_ctrl->flash_mutex = &msm_flash_mutex;
 	flash_ctrl->flash_i2c_client.i2c_func_tbl = &msm_sensor_cci_func_tbl;
-	flash_ctrl->flash_i2c_client.cci_client = kzalloc(
-		sizeof(struct msm_camera_cci_client), GFP_KERNEL);
+	flash_ctrl->flash_i2c_client.cci_client =
+		kzalloc(sizeof(struct msm_camera_cci_client), GFP_KERNEL);
 	if (!flash_ctrl->flash_i2c_client.cci_client) {
-		kfree(flash_ctrl);
-		pr_err("failed no memory\n");
-		return -ENOMEM;
+		rc = -ENOMEM;
+		goto err_probe;
 	}
 
 	cci_client = flash_ctrl->flash_i2c_client.cci_client;
 	cci_client->cci_subdev = msm_cci_get_subdev();
 	cci_client->cci_i2c_master = flash_ctrl->cci_i2c_master;
 
-	/* Initialize sub device */
 	v4l2_subdev_init(&flash_ctrl->msm_sd.sd, &msm_flash_subdev_ops);
 	v4l2_set_subdevdata(&flash_ctrl->msm_sd.sd, flash_ctrl);
-
 	flash_ctrl->msm_sd.sd.internal_ops = &msm_flash_internal_ops;
 	flash_ctrl->msm_sd.sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
 	snprintf(flash_ctrl->msm_sd.sd.name,
-		ARRAY_SIZE(flash_ctrl->msm_sd.sd.name),
-		"msm_camera_flash");
-	media_entity_pads_init(&flash_ctrl->msm_sd.sd.entity, 0, NULL);
+		ARRAY_SIZE(flash_ctrl->msm_sd.sd.name), "msm_camera_flash");
+
+	rc = media_entity_pads_init(&flash_ctrl->msm_sd.sd.entity, 0, NULL);
+	if (rc)
+		goto err_probe;
+	flash_ctrl->media_entity_initialized = true;
 	flash_ctrl->msm_sd.sd.entity.function = MSM_CAMERA_SUBDEV_FLASH;
 	flash_ctrl->msm_sd.close_seq = MSM_SD_CLOSE_2ND_CATEGORY | 0x1;
-	msm_sd_register(&flash_ctrl->msm_sd);
 
-	CDBG("%s:%d flash sd name = %s", __func__, __LINE__,
-		flash_ctrl->msm_sd.sd.entity.name);
+	rc = msm_sd_register(&flash_ctrl->msm_sd);
+	if (rc)
+		goto err_probe;
+	flash_ctrl->subdev_registered = true;
+	if (!flash_ctrl->msm_sd.sd.devnode) {
+		rc = -ENODEV;
+		goto err_probe;
+	}
+
 	msm_cam_copy_v4l2_subdev_fops(&msm_flash_v4l2_subdev_fops);
 #ifdef CONFIG_COMPAT
 	msm_flash_v4l2_subdev_fops.compat_ioctl32 =
@@ -1446,17 +1627,24 @@ static int32_t msm_flash_platform_probe(struct platform_device *pdev)
 #endif
 	flash_ctrl->msm_sd.sd.devnode->fops = &msm_flash_v4l2_subdev_fops;
 
-	if (flash_ctrl->flash_driver_type == FLASH_DRIVER_PMIC)
+	if (flash_ctrl->flash_driver_type == FLASH_DRIVER_PMIC) {
 		rc = msm_torch_create_classdev(pdev, flash_ctrl);
+		if (rc)
+			goto err_probe;
+	}
 
-//+ExtB P200121-02469 [camera-BSP][feature],yinjie.wt add 2020/02/20 for flash level
 #ifdef SS_FLASH_LEVEL
-        samsung_flash_level_node_create();
-        my_flash_ctrl = flash_ctrl;
+	node_rc = samsung_flash_level_node_create(flash_ctrl);
+	if (node_rc)
+		dev_warn(&pdev->dev,
+			 "Unable to create optional rear_flash sysfs node: %d\n",
+			 node_rc);
 #endif
-//-ExtB P200121-02469 [camera-BSP][feature],yinjie.wt add 2020/02/20 for flash level
 
-	CDBG("probe success\n");
+	return 0;
+
+err_probe:
+	msm_flash_platform_remove(pdev);
 	return rc;
 }
 
@@ -1469,6 +1657,7 @@ MODULE_DEVICE_TABLE(of, msm_flash_dt_match);
 
 static struct platform_driver msm_flash_platform_driver = {
 	.probe = msm_flash_platform_probe,
+	.remove = msm_flash_platform_remove,
 	.driver = {
 		.name = "qcom,camera-flash",
 		.owner = THIS_MODULE,

@@ -65,6 +65,9 @@ wcnss = (ROOT / "drivers/soc/qcom/wcnss/wcnss_wlan.c").read_text(encoding="utf-8
 qmi = (ROOT / "drivers/platform/msm/ipa/ipa_v2/ipa_qmi_service.c").read_text(encoding="utf-8")
 rmnet = (ROOT / "drivers/platform/msm/ipa/ipa_v2/rmnet_ipa.c").read_text(encoding="utf-8")
 qmi_header = (ROOT / "drivers/platform/msm/ipa/ipa_v2/ipa_qmi_service.h").read_text(encoding="utf-8")
+dxe = (ROOT / "drivers/net/wireless/ath/wcn36xx/dxe.c").read_text(encoding="utf-8")
+wcn36xx_header = (ROOT / "drivers/net/wireless/ath/wcn36xx/wcn36xx.h").read_text(encoding="utf-8")
+main = (ROOT / "drivers/net/wireless/ath/wcn36xx/main.c").read_text(encoding="utf-8")
 
 # WCNSS GPIO and pinctrl state handling.
 gpio = function_body(wcnss, "wcnss_pronto_gpios_config")
@@ -153,5 +156,41 @@ require(re.search(
     dispatch, re.S) is not None,
     "IPA dispatcher must update mux properties only after a successful response/install path")
 
+# WCN36xx DXE must abort on any ring/buffer allocation failure. It must
+# allocate and map all RX resources before programming or enabling channels.
+dxe_init = function_body(dxe, "wcn36xx_dxe_init")
+require(dxe_init.count("ret = wcn36xx_dxe_init_descs(") == 4 and
+        dxe_init.count("if (ret)\n\t\tgoto out_err;") == 7,
+        "DXE init must check all four coherent descriptor-ring allocations and both RX buffer rings")
+require(dxe_init.count("ret = wcn36xx_dxe_ch_alloc_skb(") == 2,
+        "DXE init must check both RX skb/DMA ring allocations")
+require(dxe_init.index("wcn36xx_dxe_request_irqs(wcn)") <
+        dxe_init.index("WCN36XX_DXE_CH_NEXT_DESC_ADDR_RX_L"),
+        "DXE IRQs must be installed before RX channels are programmed")
+irq = function_body(dxe, "wcn36xx_dxe_request_irqs")
+require("wcn->tx_irq_requested = true;" in irq and
+        "wcn->rx_irq_requested = true;" in irq and
+        "wcn->tx_irq_requested = false;" in irq and
+        "wcn->rx_irq_requested = false;" in irq,
+        "DXE IRQ acquisition and unwind must track ownership")
+free_descs = function_body(dxe, "wcn36xx_dxe_free_descs")
+require("dma_free_coherent(" in free_descs and
+        "wcn_ch->cpu_addr = NULL;" in free_descs,
+        "DXE coherent descriptor rings must be freed and cleared")
+deinit = function_body(dxe, "wcn36xx_dxe_deinit")
+require("if (wcn->tx_irq_requested)" in deinit and
+        "if (wcn->rx_irq_requested)" in deinit and
+        deinit.index("wcn36xx_dxe_ch_free_skbs(wcn, &wcn->dxe_rx_l_ch)") <
+        deinit.index("wcn36xx_dxe_free_descs(wcn->dev, &wcn->dxe_rx_l_ch)"),
+        "DXE deinit must free only owned IRQs and unmap RX buffers before descriptors")
+require("tx_irq_requested;" in wcn36xx_header and
+        "rx_irq_requested;" in wcn36xx_header,
+        "WCN36xx must track ownership for both IRQs")
+start = function_body(main, "wcn36xx_start")
+require("wcn36xx_dxe_deinit(wcn);" in start and
+        start.index("wcn36xx_dxe_deinit(wcn)") < start.index("wcn36xx_dxe_free_ctl_blks(wcn)"),
+        "WCN36xx start failure must unwind partial DXE init before freeing control blocks")
+
+print("PASS: WCN36xx DXE allocation checks, IRQ ownership, and partial-init cleanup")
 print("PASS: WCNSS pinctrl, GPIO, character-device, probe, and registration error paths")
 print("PASS: IPA filter replacement, deletion metadata, partial-install reporting, and QMI errors")

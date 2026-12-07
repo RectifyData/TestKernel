@@ -32,4 +32,8 @@ struct arch_specific_insn {
 	unsigned long restore;
 };
 
+#ifdef CONFIG_UPROBES
+typedef u32 uprobe_opcode_t;
+#endif
+
 #endif

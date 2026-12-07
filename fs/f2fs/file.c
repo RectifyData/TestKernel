@@ -55,6 +55,9 @@ static int f2fs_vm_page_mkwrite(struct vm_area_struct *vma,
 	struct dnode_of_data dn = { .node_changed = false };
 	int err;
 
+	if (IS_VERITY(inode) || f2fs_verity_in_progress(inode))
+		return VM_FAULT_SIGBUS;
+
 	if (unlikely(f2fs_cp_error(sbi))) {
 		err = -EIO;
 		goto err;
@@ -509,6 +512,9 @@ static int f2fs_file_open(struct inode *inode, struct file *filp)
 
 	if (err)
 		return err;
+	err = fsverity_file_open(inode, filp);
+	if (err)
+		return err;
 
 	filp->f_mode |= FMODE_NOWAIT;
 
@@ -792,6 +798,11 @@ int f2fs_setattr(struct dentry *dentry, struct iattr *attr)
 	err = fscrypt_prepare_setattr(dentry, attr);
 	if (err)
 		return err;
+	err = fsverity_prepare_setattr(dentry, attr);
+	if (err)
+		return err;
+	if ((attr->ia_valid & ATTR_SIZE) && f2fs_verity_in_progress(inode))
+		return -EPERM;
 
 	if (is_quota_modification(inode, attr)) {
 		err = dquot_initialize(inode);
@@ -1597,6 +1608,10 @@ static long f2fs_fallocate(struct file *file, int mode,
 		return -EOPNOTSUPP;
 
 	inode_lock(inode);
+	if (IS_VERITY(inode) || f2fs_verity_in_progress(inode)) {
+		ret = -EPERM;
+		goto out;
+	}
 
 	if (mode & FALLOC_FL_PUNCH_HOLE) {
 		if (offset >= inode->i_size)
@@ -1720,7 +1735,7 @@ static const struct {
 		FS_PROJINHERIT_FL |	\
 		FS_ENCRYPT_FL |		\
 		FS_INLINE_DATA_FL |	\
-		FS_NOCOW_FL)
+		FS_NOCOW_FL | FS_VERITY_FL)
 
 #define F2FS_SETTABLE_FS_FL (		\
 		FS_SYNC_FL |		\
@@ -1770,6 +1785,8 @@ static int f2fs_ioc_getflags(struct file *filp, unsigned long arg)
 	if (is_inode_flag_set(inode, FI_PIN_FILE))
 		fsflags |= FS_NOCOW_FL;
 
+	if (IS_VERITY(inode))
+		fsflags |= FS_VERITY_FL;
 	fsflags &= F2FS_GETTABLE_FS_FL;
 
 	return put_user(fsflags, (int __user *)arg);
@@ -1841,6 +1858,10 @@ static int f2fs_ioc_start_atomic_write(struct file *filp)
 		return ret;
 
 	inode_lock(inode);
+	if (IS_VERITY(inode) || f2fs_verity_in_progress(inode)) {
+		ret = -EPERM;
+		goto out;
+	}
 
 	if (f2fs_is_atomic_file(inode)) {
 		if (is_inode_flag_set(inode, FI_ATOMIC_REVOKE_REQUEST))
@@ -1945,6 +1966,10 @@ static int f2fs_ioc_start_volatile_write(struct file *filp)
 		return ret;
 
 	inode_lock(inode);
+	if (IS_VERITY(inode) || f2fs_verity_in_progress(inode)) {
+		ret = -EPERM;
+		goto out;
+	}
 
 	if (f2fs_is_volatile_file(inode))
 		goto out;
@@ -2772,6 +2797,10 @@ static int f2fs_ioc_set_pin_file(struct file *filp, unsigned long arg)
 		return ret;
 
 	inode_lock(inode);
+	if (IS_VERITY(inode) || f2fs_verity_in_progress(inode)) {
+		ret = -EPERM;
+		goto out;
+	}
 
 	if (f2fs_should_update_outplace(inode, NULL)) {
 		ret = -EINVAL;
@@ -2877,6 +2906,12 @@ long f2fs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		return -EIO;
 
 	switch (cmd) {
+	case FS_IOC_ENABLE_VERITY:
+		if (!f2fs_sb_has_verity(F2FS_I_SB(file_inode(filp))))
+			return -EOPNOTSUPP;
+		return fsverity_ioctl_enable(filp, (const void __user *)arg);
+	case FS_IOC_MEASURE_VERITY:
+		return fsverity_ioctl_measure(filp, (void __user *)arg);
 	case F2FS_IOC_GETFLAGS:
 		return f2fs_ioc_getflags(filp, arg);
 	case F2FS_IOC_SETFLAGS:
@@ -2954,6 +2989,11 @@ static ssize_t f2fs_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 		inode_lock(inode);
 	}
 
+	if (IS_VERITY(inode) || f2fs_verity_in_progress(inode)) {
+		inode_unlock(inode);
+		ret = -EPERM;
+		goto out;
+	}
 	ret = generic_write_checks(iocb, from);
 	if (ret > 0) {
 		bool preallocated = false;
@@ -3008,6 +3048,9 @@ out:
 long f2fs_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	switch (cmd) {
+	case FS_IOC_ENABLE_VERITY:
+	case FS_IOC_MEASURE_VERITY:
+		break;
 	case F2FS_IOC32_GETFLAGS:
 		cmd = F2FS_IOC_GETFLAGS;
 		break;

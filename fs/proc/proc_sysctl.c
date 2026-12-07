@@ -10,6 +10,9 @@
 #include <linux/sched.h>
 #include <linux/namei.h>
 #include <linux/mm.h>
+#include <linux/bpf-cgroup.h>
+#include <linux/slab.h>
+#include <asm/uaccess.h>
 #include <linux/module.h>
 #include "internal.h"
 
@@ -578,6 +581,7 @@ static ssize_t proc_sys_call_handler(struct file *filp, void __user *buf,
 	struct ctl_table *table = PROC_I(inode)->sysctl_entry;
 	ssize_t error;
 	size_t res;
+	void *new_buf = NULL;
 
 	if (IS_ERR(head))
 		return PTR_ERR(head);
@@ -597,7 +601,22 @@ static ssize_t proc_sys_call_handler(struct file *filp, void __user *buf,
 
 	/* careful: calling conventions are nasty here */
 	res = count;
-	error = table->proc_handler(table, write, buf, &res, ppos);
+	error = BPF_CGROUP_RUN_PROG_SYSCTL(head, table, write, buf,
+					   &res, ppos, &new_buf);
+	if (error)
+		goto out;
+
+	if (new_buf) {
+		mm_segment_t old_fs = get_fs();
+
+		set_fs(KERNEL_DS);
+		error = table->proc_handler(table, write,
+					    (void __user *)new_buf, &res, ppos);
+		set_fs(old_fs);
+		kfree(new_buf);
+	} else {
+		error = table->proc_handler(table, write, buf, &res, ppos);
+	}
 	if (!error)
 		error = res;
 out:

@@ -63,6 +63,12 @@ struct msm_flash_reg_t {
 	struct msm_camera_i2c_reg_setting *high_setting;
 };
 
+struct msm_flash_torch_led {
+	struct led_classdev cdev;
+	struct led_trigger *trigger;
+	char name[32];
+};
+
 struct msm_flash_ctrl_t {
 	struct msm_camera_i2c_client flash_i2c_client;
 	struct msm_sd_subdev msm_sd;
@@ -100,8 +106,12 @@ struct msm_flash_ctrl_t {
 	/* flash driver type */
 	enum msm_flash_driver_type flash_driver_type;
 
-	/* flash state */
+	/* flash state and owned resources */
 	enum msm_camera_flash_state_t flash_state;
+	struct msm_flash_torch_led torch_led[MAX_LED_TRIGGERS];
+	uint32_t torch_leds_registered;
+	bool media_entity_initialized;
+	bool subdev_registered;
 	int32_t (*platform_flash_init)(struct msm_flash_ctrl_t *flash_ctrl,
 		struct msm_flash_cfg_data_t *flash_data);
 };

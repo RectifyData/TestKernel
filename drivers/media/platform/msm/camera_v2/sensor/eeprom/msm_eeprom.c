@@ -884,8 +884,10 @@ static int msm_eeprom_get_dt_data(struct msm_eeprom_ctrl_t *e_ctrl)
 	if (gpio_array_size > 0) {
 		gpio_array = kcalloc(gpio_array_size, sizeof(uint16_t),
 			GFP_KERNEL);
-		if (!gpio_array)
+		if (!gpio_array) {
+			rc = -ENOMEM;
 			goto ERROR3;
+		}
 		for (i = 0; i < gpio_array_size; i++) {
 			gpio_array[i] = of_get_gpio(of_node, i);
 			CDBG("%s gpio_array[%d] = %d\n", __func__, i,
@@ -2007,14 +2009,37 @@ static struct spi_driver msm_eeprom_spi_driver = {
 
 static int __init msm_eeprom_init_module(void)
 {
-	int rc = 0;
+	int rc;
 
 	CDBG("%s E\n", __func__);
 	rc = platform_driver_register(&msm_eeprom_platform_driver);
-	CDBG("%s:%d platform rc %d\n", __func__, __LINE__, rc);
+	if (rc) {
+		pr_err("%s: platform driver registration failed: %d\n",
+			__func__, rc);
+		return rc;
+	}
+
 	rc = spi_register_driver(&msm_eeprom_spi_driver);
-	CDBG("%s:%d spi rc %d\n", __func__, __LINE__, rc);
-	return i2c_add_driver(&msm_eeprom_i2c_driver);
+	if (rc) {
+		pr_err("%s: SPI driver registration failed: %d\n",
+			__func__, rc);
+		goto err_platform;
+	}
+
+	rc = i2c_add_driver(&msm_eeprom_i2c_driver);
+	if (rc) {
+		pr_err("%s: I2C driver registration failed: %d\n",
+			__func__, rc);
+		goto err_spi;
+	}
+
+	return 0;
+
+err_spi:
+	spi_unregister_driver(&msm_eeprom_spi_driver);
+err_platform:
+	platform_driver_unregister(&msm_eeprom_platform_driver);
+	return rc;
 }
 
 static void __exit msm_eeprom_exit_module(void)

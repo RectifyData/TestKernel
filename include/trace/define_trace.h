@@ -96,6 +96,12 @@
 #include <trace/perf.h>
 #endif
 
+/*
+ * Must come last: it re-reads the trace header a third time and undefines
+ * TRACE_SYSTEM_VAR, which trace_events.h needs for TRACE_SYSTEM_STRING.
+ */
+#include <trace/bpf_probe.h>
+
 #undef TRACE_EVENT
 #undef TRACE_EVENT_FN
 #undef TRACE_EVENT_FN_COND

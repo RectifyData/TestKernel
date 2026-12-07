@@ -22,6 +22,22 @@ enum netlink_skb_flags {
 	NETLINK_SKB_DST		= 0x8,	/* Dst set in sendto or sendmsg */
 };
 
+#ifndef NETLINK_MAX_COOKIE_LEN
+#define NETLINK_MAX_COOKIE_LEN	20
+#endif
+
+/*
+ * Extended ack for netlink messages.  4.9 has no netlink extack
+ * infrastructure; the definition is here so that code which only passes the
+ * pointer around (e.g. the XDP ndo_bpf plumbing) compiles unchanged.
+ */
+struct netlink_ext_ack {
+	const char *_msg;
+	const struct nlattr *bad_attr;
+	u8 cookie[NETLINK_MAX_COOKIE_LEN];
+	u8 cookie_len;
+};
+
 struct netlink_skb_parms {
 	struct scm_creds	creds;		/* Skb credentials	*/
 	__u32			portid;

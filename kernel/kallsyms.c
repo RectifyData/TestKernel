@@ -12,6 +12,9 @@
  *      compression (see scripts/kallsyms.c for a more complete description)
  */
 #include <linux/kallsyms.h>
+#include <linux/security.h>
+#include <linux/user_namespace.h>
+#include <linux/capability.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/seq_file.h>
@@ -621,6 +624,42 @@ static void *s_start(struct seq_file *m, loff_t *pos)
 
 static void s_stop(struct seq_file *m, void *p)
 {
+}
+
+#ifdef CONFIG_PERF_EVENTS
+extern int sysctl_perf_event_paranoid;
+#endif
+
+static inline bool kallsyms_for_perf(void)
+{
+#ifdef CONFIG_PERF_EVENTS
+	return sysctl_perf_event_paranoid <= 1;
+#else
+	return false;
+#endif
+}
+
+/*
+ * When kptr_restrict is 0, kernel pointers are shown to anyone with
+ * CAP_SYSLOG (or to everyone when perf events are unrestricted).
+ * When kptr_restrict is 1, CAP_SYSLOG is required.  Otherwise kernel
+ * pointers are never shown.
+ */
+bool kallsyms_show_value(const struct cred *cred)
+{
+	switch (kptr_restrict) {
+	case 0:
+		if (kallsyms_for_perf())
+			return true;
+	/* fallthrough */
+	case 1:
+		if (security_capable_noaudit(cred, &init_user_ns,
+					     CAP_SYSLOG) == 0)
+			return true;
+	/* fallthrough */
+	default:
+		return false;
+	}
 }
 
 static int s_show(struct seq_file *m, void *p)

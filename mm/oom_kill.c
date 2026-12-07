@@ -39,6 +39,9 @@
 #include <linux/init.h>
 #include <linux/show_mem_notifier.h>
 #include <linux/mmu_notifier.h>
+#include <linux/syscalls.h>
+#include <linux/file.h>
+#include <linux/pid.h>
 
 #include <asm/tlb.h>
 #include "internal.h"
@@ -524,30 +527,21 @@ static bool __oom_reap_task_mm(struct task_struct *tsk, struct mm_struct *mm)
 		goto unlock_oom;
 	}
 
-	/*
-	 * If the mm has notifiers then we would need to invalidate them around
-	 * unmap_page_range and that is risky because notifiers can sleep and
-	 * what they do is basically undeterministic.  So let's have a short
-	 * sleep to give the oom victim some more time.
-	 * TODO: we really want to get rid of this ugly hack and make sure that
-	 * notifiers cannot block for unbounded amount of time and add
-	 * mmu_notifier_invalidate_range_{start,end} around unmap_page_range
-	 */
-	if (mm_has_notifiers(mm)) {
+	/* Already reclaimed address spaces need no further work. */
+	if (test_bit(MMF_OOM_SKIP, &mm->flags)) {
 		up_read(&mm->mmap_sem);
-		schedule_timeout_idle(HZ);
+		trace_skip_task_reaping(tsk->pid);
 		goto unlock_oom;
 	}
 
 	/*
-	 * MMF_OOM_SKIP is set by exit_mmap when the OOM reaper can't
-	 * work on the mm anymore. The check for MMF_OOM_SKIP must run
-	 * under mmap_sem for reading because it serializes against the
-	 * down_write();up_write() cycle in exit_mmap().
+	 * This tree lacks nonblocking MMU notifier invalidation. Do not
+	 * unmap registered ranges, falsely report success, or sleep while
+	 * holding oom_lock. The asynchronous reaper already retries.
 	 */
-	if (test_bit(MMF_OOM_SKIP, &mm->flags)) {
+	if (mm_has_notifiers(mm)) {
 		up_read(&mm->mmap_sem);
-		trace_skip_task_reaping(tsk->pid);
+		ret = false;
 		goto unlock_oom;
 	}
 
@@ -1160,4 +1154,61 @@ void add_to_oom_reaper(struct task_struct *p)
 	}
 	task_unlock(p);
 	put_task_struct(p);
+}
+
+/*
+ * process_mrelease: reclaim an exiting process's private address space.
+ * Reuse the 4.9 OOM reaper's serialization, but pin mm_users and report
+ * retryable failure if its old notifier or mmap lock limitations apply.
+ */
+SYSCALL_DEFINE2(process_mrelease, int, pidfd, unsigned int, flags)
+{
+#ifdef CONFIG_MMU
+	struct fd f;
+	struct task_struct *task, *thread;
+	struct mm_struct *mm = NULL;
+	bool reap = false;
+	int ret = -ESRCH;
+
+	if (flags)
+		return -EINVAL;
+	f = fdget(pidfd);
+	if (!f.file)
+		return -EBADF;
+	if (f.file->f_op != &pidfd_fops) {
+		fdput(f);
+		return -EBADF;
+	}
+	task = get_pid_task(f.file->private_data, PIDTYPE_PID);
+	fdput(f);
+	if (!task)
+		return -ESRCH;
+
+	thread = find_lock_task_mm(task);
+	if (!thread)
+		goto out_task;
+	if (mmget_not_zero(thread->mm)) {
+		mm = thread->mm;
+		if (test_bit(MMF_OOM_SKIP, &mm->flags))
+			ret = 0;
+		else if (!(thread->flags & PF_KTHREAD) &&
+			 task_will_free_mem(thread)) {
+			reap = true;
+			ret = 0;
+		} else {
+			ret = -EINVAL;
+		}
+	}
+	task_unlock(thread);
+
+	if (reap && !__oom_reap_task_mm(task, mm))
+		ret = -EAGAIN;
+	if (mm)
+		mmput(mm);
+out_task:
+	put_task_struct(task);
+	return ret;
+#else
+	return -ENOSYS;
+#endif
 }

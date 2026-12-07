@@ -1038,6 +1038,7 @@ static int exec_mmap(struct mm_struct *mm)
 		}
 	}
 	task_lock(tsk);
+	membarrier_exec_mmap(mm);
 	active_mm = tsk->active_mm;
 	tsk->mm = mm;
 	tsk->active_mm = mm;
@@ -1771,6 +1772,39 @@ static int do_execveat_common(int fd, struct filename *filename,
 	bprm->argc = count(argv, MAX_ARG_STRINGS);
 	if ((retval = bprm->argc) < 0)
 		goto out;
+
+	/*
+	 * Diagnose the split-policy compiler invocation during early boot.
+	 * Only init's direct child running the system secilc is eligible.
+	 * Log bounded, printable policy paths and options, never environment
+	 * variables or file contents. Do not modify argv or exec behavior.
+	 */
+	if (!strcmp(bprm->filename, "/system/bin/secilc") &&
+	    task_ppid_nr(current) == 1) {
+		int i;
+
+		pr_info("A20S SECILC: argc=%d\n", bprm->argc);
+		for (i = 1; i < bprm->argc && i < 64; ++i) {
+			const char __user *arg = get_user_arg_ptr(argv, i);
+			char buf[192];
+			long n;
+			int j;
+
+			if (IS_ERR_OR_NULL(arg))
+				continue;
+			n = strncpy_from_user(buf, arg, sizeof(buf));
+			if (n <= 0 || n >= sizeof(buf))
+				continue;
+			for (j = 0; j < n; ++j)
+				if (buf[j] < 32 || buf[j] > 126)
+					break;
+			if (j != n)
+				continue;
+			if (buf[0] == '-' ||
+			    (buf[0] == '/' && strstr(buf, "/etc/selinux/")))
+				pr_info("A20S SECILC: argv[%d]=%s\n", i, buf);
+		}
+	}
 
 	bprm->envc = count(envp, MAX_ARG_STRINGS);
 	if ((retval = bprm->envc) < 0)

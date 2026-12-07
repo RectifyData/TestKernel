@@ -1944,6 +1944,8 @@ probe_failure:
 static int32_t msm_actuator_platform_probe(struct platform_device *pdev)
 {
 	int32_t rc = 0;
+	bool media_entity_initialized = false;
+	bool subdev_registered = false;
 	struct msm_camera_cci_client *cci_client = NULL;
 	struct msm_actuator_ctrl_t *msm_actuator_t = NULL;
 	struct msm_actuator_vreg *vreg_cfg;
@@ -1959,66 +1961,70 @@ static int32_t msm_actuator_platform_probe(struct platform_device *pdev)
 		GFP_KERNEL);
 	if (!msm_actuator_t)
 		return -ENOMEM;
-	rc = of_property_read_u32((&pdev->dev)->of_node, "cell-index",
+
+	rc = of_property_read_u32(pdev->dev.of_node, "cell-index",
 		&pdev->id);
 	CDBG("cell-index %d, rc %d\n", pdev->id, rc);
-	if (rc < 0) {
-		kfree(msm_actuator_t);
-		pr_err("failed rc %d\n", rc);
-		return rc;
-	}
+	if (rc < 0)
+		goto probe_failure;
 
-	rc = of_property_read_u32((&pdev->dev)->of_node, "qcom,cci-master",
+	rc = of_property_read_u32(pdev->dev.of_node, "qcom,cci-master",
 		&msm_actuator_t->cci_master);
 	CDBG("qcom,cci-master %d, rc %d\n", msm_actuator_t->cci_master, rc);
-	if (rc < 0 || msm_actuator_t->cci_master >= MASTER_MAX) {
-		kfree(msm_actuator_t);
-		pr_err("failed rc %d\n", rc);
-		return rc;
+	if (rc < 0)
+		goto probe_failure;
+	if (msm_actuator_t->cci_master >= MASTER_MAX) {
+		pr_err("%s: invalid CCI master %u\n", __func__,
+			msm_actuator_t->cci_master);
+		rc = -EINVAL;
+		goto probe_failure;
 	}
 
-	if (of_find_property((&pdev->dev)->of_node,
-			"qcom,cam-vreg-name", NULL)) {
+	if (of_find_property(pdev->dev.of_node, "qcom,cam-vreg-name", NULL)) {
 		vreg_cfg = &msm_actuator_t->vreg_cfg;
-		rc = msm_camera_get_dt_vreg_data((&pdev->dev)->of_node,
+		rc = msm_camera_get_dt_vreg_data(pdev->dev.of_node,
 			&vreg_cfg->cam_vreg, &vreg_cfg->num_vreg);
-		if (rc < 0) {
-			kfree(msm_actuator_t);
-			pr_err("failed rc %d\n", rc);
-			return rc;
-		}
+		if (rc < 0)
+			goto probe_failure;
 	}
-	rc = msm_sensor_driver_get_gpio_data(&(msm_actuator_t->gconf),
-		(&pdev->dev)->of_node);
-	if (rc <= 0) {
-		pr_err("%s: No/Error Actuator GPIOs\n", __func__);
-	} else {
+
+	rc = msm_sensor_driver_get_gpio_data(&msm_actuator_t->gconf,
+		pdev->dev.of_node);
+	if (rc < 0) {
+		pr_err("%s: actuator GPIO parsing failed: %d\n", __func__, rc);
+		goto probe_failure;
+	}
+
+	/*
+	 * msm_sensor_driver_get_gpio_data() returns zero on success.
+	 * A NULL gconf means the device-tree node simply has no optional GPIOs.
+	 */
+	if (msm_actuator_t->gconf) {
 		msm_actuator_t->cam_pinctrl_status = 1;
 		rc = msm_camera_pinctrl_init(
-			&(msm_actuator_t->pinctrl_info), &(pdev->dev));
+			&msm_actuator_t->pinctrl_info, &pdev->dev);
 		if (rc < 0) {
-			pr_err("ERR:%s: Error in reading actuator pinctrl\n",
-				__func__);
+			pr_err("ERR:%s: actuator pinctrl unavailable: %d\n",
+				__func__, rc);
 			msm_actuator_t->cam_pinctrl_status = 0;
 		}
+	} else {
+		CDBG("%s: no optional actuator GPIOs in device tree\n",
+			__func__);
 	}
+	rc = 0;
 
 	msm_actuator_t->act_v4l2_subdev_ops = &msm_actuator_subdev_ops;
 	msm_actuator_t->actuator_mutex = &msm_actuator_mutex;
 	msm_actuator_t->cam_name = pdev->id;
-
-	/* Set platform device handle */
 	msm_actuator_t->pdev = pdev;
-	/* Set device type as platform device */
 	msm_actuator_t->act_device_type = MSM_CAMERA_PLATFORM_DEVICE;
 	msm_actuator_t->i2c_client.i2c_func_tbl = &msm_sensor_cci_func_tbl;
-	msm_actuator_t->i2c_client.cci_client = kzalloc(sizeof(
-		struct msm_camera_cci_client), GFP_KERNEL);
+	msm_actuator_t->i2c_client.cci_client = kzalloc(
+		sizeof(struct msm_camera_cci_client), GFP_KERNEL);
 	if (!msm_actuator_t->i2c_client.cci_client) {
-		kfree(msm_actuator_t->vreg_cfg.cam_vreg);
-		kfree(msm_actuator_t);
-		pr_err("failed no memory\n");
-		return -ENOMEM;
+		rc = -ENOMEM;
+		goto probe_failure;
 	}
 
 	cci_client = msm_actuator_t->i2c_client.cci_client;
@@ -2031,10 +2037,23 @@ static int32_t msm_actuator_platform_probe(struct platform_device *pdev)
 	msm_actuator_t->msm_sd.sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
 	snprintf(msm_actuator_t->msm_sd.sd.name,
 		ARRAY_SIZE(msm_actuator_t->msm_sd.sd.name), "msm_actuator");
-	media_entity_pads_init(&msm_actuator_t->msm_sd.sd.entity, 0, NULL);
+
+	rc = media_entity_pads_init(&msm_actuator_t->msm_sd.sd.entity, 0, NULL);
+	if (rc)
+		goto probe_failure;
+	media_entity_initialized = true;
 	msm_actuator_t->msm_sd.sd.entity.function = MSM_CAMERA_SUBDEV_ACTUATOR;
 	msm_actuator_t->msm_sd.close_seq = MSM_SD_CLOSE_2ND_CATEGORY | 0x2;
-	msm_sd_register(&msm_actuator_t->msm_sd);
+
+	rc = msm_sd_register(&msm_actuator_t->msm_sd);
+	if (rc)
+		goto probe_failure;
+	subdev_registered = true;
+	if (!msm_actuator_t->msm_sd.sd.devnode) {
+		rc = -ENODEV;
+		goto probe_failure;
+	}
+
 	msm_actuator_t->actuator_state = ACT_DISABLE_STATE;
 	msm_cam_copy_v4l2_subdev_fops(&msm_actuator_v4l2_subdev_fops);
 #ifdef CONFIG_COMPAT
@@ -2045,6 +2064,21 @@ static int32_t msm_actuator_platform_probe(struct platform_device *pdev)
 		&msm_actuator_v4l2_subdev_fops;
 
 	CDBG("Exit\n");
+	return 0;
+
+probe_failure:
+	if (subdev_registered)
+		msm_sd_unregister(&msm_actuator_t->msm_sd);
+	if (media_entity_initialized)
+		media_entity_cleanup(&msm_actuator_t->msm_sd.sd.entity);
+	kfree(msm_actuator_t->i2c_client.cci_client);
+	kfree(msm_actuator_t->vreg_cfg.cam_vreg);
+	if (msm_actuator_t->gconf) {
+		kfree(msm_actuator_t->gconf->gpio_num_info);
+		kfree(msm_actuator_t->gconf->cam_gpio_req_tbl);
+		kfree(msm_actuator_t->gconf);
+	}
+	kfree(msm_actuator_t);
 	return rc;
 }
 
@@ -2084,9 +2118,25 @@ static struct platform_driver msm_actuator_platform_driver = {
 
 static int __init msm_actuator_init_module(void)
 {
+	int rc;
+
 	CDBG("Enter\n");
-	platform_driver_register(&msm_actuator_platform_driver);
-	return i2c_add_driver(&msm_actuator_i2c_driver);
+	rc = platform_driver_register(&msm_actuator_platform_driver);
+	if (rc) {
+		pr_err("%s: platform driver registration failed: %d\n",
+			__func__, rc);
+		return rc;
+	}
+
+	rc = i2c_add_driver(&msm_actuator_i2c_driver);
+	if (rc) {
+		pr_err("%s: I2C driver registration failed: %d\n",
+			__func__, rc);
+		platform_driver_unregister(&msm_actuator_platform_driver);
+		return rc;
+	}
+
+	return 0;
 }
 
 static struct msm_actuator msm_vcm_actuator_table = {

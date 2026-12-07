@@ -18,6 +18,7 @@
 #include <linux/file.h>
 #include <linux/fdtable.h>
 #include <linux/bitops.h>
+#include <linux/bitmap.h>
 #include <linux/interrupt.h>
 #include <linux/spinlock.h>
 #include <linux/rcupdate.h>
@@ -654,6 +655,47 @@ int __close_fd(struct files_struct *files, unsigned fd)
 out_unlock:
 	spin_unlock(&files->file_lock);
 	return -EBADF;
+}
+
+/* close_range(2), using the existing descriptor and unshare machinery. */
+#define CLOSE_RANGE_UNSHARE (1U << 1)
+#define CLOSE_RANGE_CLOEXEC (1U << 2)
+
+SYSCALL_DEFINE3(close_range, unsigned int, first, unsigned int, last,
+		unsigned int, flags)
+{
+	struct files_struct *files, *displaced = NULL;
+	struct fdtable *fdt;
+	unsigned int fd, end;
+	int ret;
+
+	if (first > last || flags & ~(CLOSE_RANGE_UNSHARE | CLOSE_RANGE_CLOEXEC))
+		return -EINVAL;
+	if (flags & CLOSE_RANGE_UNSHARE) {
+		ret = unshare_files(&displaced);
+		if (ret)
+			return ret;
+		if (displaced)
+			put_files_struct(displaced);
+	}
+	files = current->files;
+	spin_lock(&files->file_lock);
+	fdt = files_fdtable(files);
+	end = min(last, fdt->max_fds - 1);
+	if (first <= end && (flags & CLOSE_RANGE_CLOEXEC)) {
+		/* Also mark reserved descriptors in the range. */
+		bitmap_set(fdt->close_on_exec, first, end - first + 1);
+		spin_unlock(&files->file_lock);
+		return 0;
+	}
+	spin_unlock(&files->file_lock);
+
+	for (fd = first; fd <= end; fd++) {
+		/* Ignore already closed descriptors, as required by the ABI. */
+		__close_fd(files, fd);
+		cond_resched();
+	}
+	return 0;
 }
 
 void do_close_on_exec(struct files_struct *files)
