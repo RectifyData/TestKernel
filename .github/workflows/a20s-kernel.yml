@@ -169,6 +169,9 @@ jobs:
       - name: Verify A20s WCNSS platform driver is linked
         run: |
           set -euo pipefail
+          expected_release="4.9.227-perf-22853213"
+          actual_release="$(cat out/include/config/kernel.release)"
+          test "$actual_release" = "$expected_release" || { echo "WLAN module vermagic mismatch: expected $expected_release, got $actual_release" >&2; exit 1; }
           for setting in CONFIG_WCNSS_CORE=y CONFIG_WCNSS_CORE_PRONTO=y CONFIG_CNSS_GENL=y; do
             grep -Fxq "$setting" out/.config || { echo "Missing built-in Wi-Fi setting: $setting" >&2; exit 1; }
           done

@@ -23,7 +23,7 @@ cross="${CROSS_COMPILE:-$root/toolchain/gcc/linux-x86/aarch64/aarch64-linux-andr
 clang="${REAL_CC:-$root/toolchain/llvm-arm-toolchain-ship/10.0/bin/clang}"
 dtc="${DTC_EXT:-$root/tools/dtc}"
 jobs="${JOBS:-8}"
-args=( -C "$root" O="$out" ARCH=arm64 CROSS_COMPILE="$cross" REAL_CC="$clang" CLANG_TRIPLE=aarch64-linux-gnu- DTC_EXT="$dtc" CONFIG_BUILD_ARM64_DT_OVERLAY=y )
+args=( -C "$root" O="$out" ARCH=arm64 CROSS_COMPILE="$cross" REAL_CC="$clang" CLANG_TRIPLE=aarch64-linux-gnu- DTC_EXT="$dtc" CONFIG_BUILD_ARM64_DT_OVERLAY=y LOCALVERSION= )
 make "${args[@]}" a20s_eur_open_defconfig
 case "${GSI_PROFILE:-1}" in
   0) ;;
@@ -64,6 +64,9 @@ for setting in CONFIG_ZRAM=y CONFIG_ZRAM_WRITEBACK=y CONFIG_ZRAM_WRITEBACK_MAX_M
   grep -Fxq "$setting" "$out/.config" || { echo "Missing ZRAM setting: $setting" >&2; exit 1; }
 done
 grep -Fxq CONFIG_MODVERSIONS=y "$out/.config" || { echo "Missing module ABI CRC support" >&2; exit 1; }
+# Match the vermagic embedded in vendor_samsung_a20s/lib/modules/pronto_wlan.ko.
+grep -Fxq 'CONFIG_LOCALVERSION="-perf-22853213"' "$out/.config" || { echo "WLAN vendor module release mismatch in kernel config" >&2; exit 1; }
+grep -Fxq '# CONFIG_LOCALVERSION_AUTO is not set' "$out/.config" || { echo "Unexpected automatic kernel localversion suffix" >&2; exit 1; }
 grep -Fxq CONFIG_CNSS_GENL=y "$out/.config" || { echo "Missing CLD80211 netlink support required by the A20s vendor WLAN stack" >&2; exit 1; }
 for setting in CONFIG_WCNSS_CORE=y CONFIG_WCNSS_CORE_PRONTO=y CONFIG_WCNSS_MEM_PRE_ALLOC=y CONFIG_CLD_LL_CORE=y CONFIG_CNSS_UTILS=y; do
   grep -Fxq "$setting" "$out/.config" || { echo "Missing A20s WCNSS/WLAN setting: $setting" >&2; exit 1; }
