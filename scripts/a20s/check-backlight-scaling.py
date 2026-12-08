@@ -55,6 +55,12 @@ require("mdss_fb_brightness_to_bl_level" in setter,
 require("mdss_fb_bl_level_to_brightness" in getter,
         "LED brightness getter must invert the same non-linear map")
 
+registration = section(FB, "Android exposes a single lcd-backlight control.",
+                       "mdss_fb_init_panel_modes")
+require("mfd->panel.type != WRITEBACK_PANEL" in registration and
+        "led_classdev_register(&pdev->dev, &backlight_led)" in registration,
+        "The global Android backlight must bind to a physical panel, not an earlier writeback framebuffer")
+
 probe_pos = FB.find("static int mdss_fb_probe")
 require(probe_pos >= 0 and
         "mdss_fb_brightness_to_bl_level" in FB[probe_pos:probe_pos + 5000],
