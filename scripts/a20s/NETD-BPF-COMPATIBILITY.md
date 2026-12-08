@@ -30,6 +30,45 @@ The kernel-side ANDROID_510_COMPAT build option is separate: it changes
 uname's visible release string. It does not set the Treble App property and
 must not be treated as a substitute for runtime BPF support.
 
+## Android 17 per-UID statistics batch API
+
+The Android 17 Connectivity `BpfMap::consume()` implementation selects its
+map-consumption strategy from the userspace kernel-version check:
+
+- Reported kernel >= 5.10: use `BPF_MAP_LOOKUP_AND_DELETE_BATCH`.
+- Reported kernel < 5.10: use the legacy `BPF_MAP_GET_NEXT_KEY`,
+  `BPF_MAP_LOOKUP_ELEM`, and `BPF_MAP_DELETE_ELEM` sequence.
+
+The A20s 4.9.227 tree declares the batch command in
+`include/uapi/linux/bpf.h`, but its `kernel/bpf/syscall.c` dispatcher does
+not implement the batch command. Unknown commands reach the default
+`-EINVAL` return. Consequently, when Doze's Universal legacy-kernel BPF
+fallback is disabled and userspace is made to report 5.10.239, Connectivity
+selects the unsupported batch path. The resulting `EINVAL` is consistent
+with this Android 17 log:
+
+```
+BpfNetworkStats: failed to consume per uid Stats map for detail traffic stats: Invalid argument
+```
+
+For this device, keep Doze's Universal legacy-kernel BPF fallback enabled
+(`persist.sys.phh.traffic_indicator_fallback=true`, or unset/default true)
+until a complete batch-map implementation is backported and runtime-tested.
+Do not add only the UAPI enum, spoof the kernel release, or force the batch
+path as a substitute for implementing and testing the syscall and map
+operations.
+
+Source references:
+
+- Connectivity `BpfMap::consume()`:
+  https://github.com/LineageOS/android_packages_modules_Connectivity/blob/lineage-24.0/bpf/headers/include/bpf/BpfMap.h
+- Connectivity per-UID statistics consumer:
+  https://github.com/LineageOS/android_packages_modules_Connectivity/blob/lineage-24.0/service-t/native/libs/libnetworkstats/BpfNetworkStats.cpp
+- A20s BPF syscall dispatcher:
+  https://github.com/RectifyData/TestKernel/blob/a20s-modern-backports/kernel/bpf/syscall.c
+- Doze preference default and help text:
+  https://github.com/Doze-off/treble_app-doze/blob/64878289cb2fcd166931eb6fb471f34dc03783d3/app/src/main/res/xml/pref_misc.xml
+
 ## Kernel-side contract
 
 AOSP's block.c defines blocked_ports_map as an ARRAY with int keys,
