@@ -50,10 +50,18 @@ setter = section(FB, "static void mdss_fb_set_bl_brightness",
                  "static enum led_brightness mdss_fb_get_bl_brightness")
 getter = section(FB, "static enum led_brightness mdss_fb_get_bl_brightness",
                  "static struct led_classdev backlight_led")
+backlight_core = section(FB, "void mdss_fb_set_backlight",
+                         "void mdss_fb_update_backlight")
 require("mdss_fb_brightness_to_bl_level" in setter,
         "LED brightness setter must use the shared forward map")
 require("mdss_fb_bl_level_to_brightness" in getter,
         "LED brightness getter must invert the same non-linear map")
+require("if (!IS_CALIB_MODE_BL(mfd))" in setter and
+        "mfd->ext_bl_ctrl" not in setter and
+        "mdss_fb_set_backlight(mfd, bl_lvl)" in setter,
+        "Framework brightness writes must not be dropped while Adaptive Display is active")
+require("(*mfd->mdp.ad_calc_bl)(mfd, temp, &temp" in backlight_core,
+        "Adaptive Display attenuation must remain in the normal MDSS backlight path")
 
 registration = section(FB, "Android exposes a single lcd-backlight control.",
                        "mdss_fb_init_panel_modes")
