@@ -157,6 +157,9 @@ require("wcnss_reset_vreg_state();" in vreg_parse and
 require("void wcnss_reset_vreg_state(void);" in wcnss_header and
         "wcnss_reset_vreg_state();" in trigger,
         "WCNSS startup cleanup must reset vreg state after releasing devres")
+require(trigger.rindex("devres_release_group(&pdev->dev, devres_group)") <
+        trigger.index("wcnss_reset_vreg_state();"),
+        "WCNSS must release managed regulator handles before clearing cached references")
 require("if (wakeup_source_initialized)" in trigger,
         "WCNSS must not trash an uninitialized wakeup source")
 require("penv->triggered = 0;" in trigger and "penv = NULL;" not in trigger,
