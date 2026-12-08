@@ -126,6 +126,8 @@ done
 make "${args[@]}" security/selinux/
 make -j"$jobs" "${args[@]}" drivers/kernelsu/ KSU_VERSION_OVERRIDE="$KSU_VERSION_OVERRIDE" KSU_VERSION_TAG_OVERRIDE="$KSU_VERSION_TAG_OVERRIDE"
 make -j"$jobs" "${args[@]}" KSU_VERSION_OVERRIDE="$KSU_VERSION_OVERRIDE" KSU_VERSION_TAG_OVERRIDE="$KSU_VERSION_TAG_OVERRIDE"
+# Keep the WLAN module tied to this exact output tree and its Module.symvers.
+make -j"$jobs" "${args[@]}" modules
 test -s "$out/arch/arm64/boot/Image"
 test -s "$out/drivers/staging/prima/wlan.ko" || { echo "Pronto WLAN module was not built" >&2; exit 1; }
 # Confirm the linked kernel, not merely its Makefile output.
