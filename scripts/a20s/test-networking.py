@@ -135,6 +135,10 @@ trigger = function_body(wcnss, "wcnss_trigger_config")
 require("ret = wcnss_parse_voltage_regulator" in trigger and
         "goto fail;" in trigger,
         "WCNSS regulator parsing errors must propagate to the caller")
+require(trigger.index("ret = wcnss_parse_voltage_regulator") <
+        trigger.index("penv->triggered = 1;") and
+        trigger.count("penv->triggered = 1;") == 1,
+        "WCNSS must not mark startup complete before regulator validation")
 require("devres_open_group" in trigger and "devres_close_group" in trigger and
         "devres_release_group" in trigger,
         "WCNSS startup must roll back resources from a failed attempt")
