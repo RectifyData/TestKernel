@@ -123,6 +123,12 @@ node_open = function_body(wcnss, "wcnss_node_open")
 require("WCNSS startup failed: %d" in node_open and "return rc;" in node_open and
         "return -EFAULT;" not in node_open,
         "WCNSS must expose the real firmware/power-up error to wcnss-service")
+require("mutex_lock(&penv->init_lock);" in node_open and
+        "mutex_unlock(&penv->init_lock);" in node_open,
+        "concurrent opens must serialize the first WCNSS startup")
+probe = function_body(wcnss, "wcnss_wlan_probe")
+require("mutex_init(&penv->init_lock);" in probe,
+        "WCNSS startup mutex must be initialised before cdev registration")
 
 # WCNSS startup is retryable after a failed userspace-triggered bring-up.
 trigger = function_body(wcnss, "wcnss_trigger_config")

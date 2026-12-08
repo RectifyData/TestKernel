@@ -168,11 +168,14 @@ jobs:
         run: JOBS="$(nproc)" ./build_kernel.sh
       - name: Verify A20s WCNSS platform driver is linked
         run: |
+          set -euo pipefail
           for setting in CONFIG_WCNSS_CORE=y CONFIG_WCNSS_CORE_PRONTO=y CONFIG_CNSS_GENL=y; do
             grep -Fxq "$setting" out/.config || { echo "Missing built-in Wi-Fi setting: $setting" >&2; exit 1; }
           done
           test -s out/drivers/soc/qcom/wcnss/wcnsscore.o
-          "${CROSS_COMPILE}nm" out/vmlinux | grep -Eq '[[:space:]]wcnss_wlan_init
+          "${CROSS_COMPILE}nm" out/vmlinux | grep -q wcnss_wlan_init
+          "${CROSS_COMPILE}nm" out/vmlinux | grep -q wcnss_wlan_probe
+
         continue-on-error: true
         if: github.ref == 'refs/heads/a20s-modern-backports'
         env:

@@ -425,6 +425,8 @@ static struct {
 	int	ctrl_device_opened;
 	/* dev node lock */
 	struct mutex dev_lock;
+	/* Serialize the first userspace-triggered WCNSS/PIL startup. */
+	struct mutex init_lock;
 	/* dev control lock */
 	struct mutex ctrl_lock;
 	wait_queue_head_t read_wait;
@@ -3413,18 +3415,26 @@ static int wcnss_node_open(struct inode *inode, struct file *file)
 		return -ENODEV;
 	}
 
+	/*
+	 * The cdev exists before userspace starts WCNSS. Serialize this whole
+	 * transition so concurrent opens cannot observe a half-started device
+	 * or run two PIL/resource initialisation sequences at once.
+	 */
+	mutex_lock(&penv->init_lock);
 	if (!penv->triggered) {
 		wcnss_log(INFO, DEVICE " triggered by userspace\n");
 		pdev = penv->pdev;
 		rc = wcnss_trigger_config(pdev);
-		if (rc) {
-			wcnss_log(ERR, "%s: WCNSS startup failed: %d\n",
-				  __func__, rc);
-			return rc;
-		}
+	}
+	mutex_unlock(&penv->init_lock);
+
+	if (rc) {
+		wcnss_log(ERR, "%s: WCNSS startup failed: %d\n",
+			  __func__, rc);
+		return rc;
 	}
 
-	return rc;
+	return 0;
 }
 
 static ssize_t wcnss_wlan_read(struct file *fp, char __user
@@ -3729,6 +3739,7 @@ wcnss_wlan_probe(struct platform_device *pdev)
 	}
 
 	mutex_init(&penv->dev_lock);
+	mutex_init(&penv->init_lock);
 	mutex_init(&penv->ctrl_lock);
 	mutex_init(&penv->vbat_monitor_mutex);
 	mutex_init(&penv->pm_qos_mutex);
