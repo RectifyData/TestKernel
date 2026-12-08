@@ -12,7 +12,6 @@ src_root="${PRONTO_SOURCE_DIR:-$root/.work/opensource/wlan}"
 repo="https://github.com/EternalX-project/kernel_qcom_msm8953-4.9.git"
 revision="4acbe7ff380bad7e063a168b0303e45e3262f3f6"
 cross="${CROSS_COMPILE:-$root/toolchain/gcc/linux-x86/aarch64/aarch64-linux-android-4.9/bin/aarch64-linux-android-}"
-clang="${REAL_CC:-$root/toolchain/llvm-arm-toolchain-ship/10.0/bin/clang}"
 dtc="${DTC_EXT:-$root/tools/dtc}"
 jobs="${JOBS:-$(nproc)}"
 
@@ -21,8 +20,13 @@ for tool in git make awk modinfo modprobe find sha256sum; do
 done
 test -s "$out/.config" || { echo "Kernel output is not configured: $out" >&2; exit 1; }
 test -s "$out/include/config/kernel.release" || { echo "Kernel release file is missing" >&2; exit 1; }
+test -s "$out/include/generated/compile.h" || { echo "Kernel compiler identity is missing" >&2; exit 1; }
+grep -qi 'gcc version 4.9' "$out/include/generated/compile.h" || {
+  echo "Kernel was not built with the expected GCC 4.9 toolchain; refusing a compiler-mismatched module build" >&2
+  grep 'LINUX_COMPILER' "$out/include/generated/compile.h" >&2 || true
+  exit 1
+}
 test -x "${cross}gcc" || { echo "Missing cross compiler: ${cross}gcc" >&2; exit 1; }
-test -x "$clang" || { echo "Missing clang: $clang" >&2; exit 1; }
 test -x "$dtc" || { echo "Missing DTC: $dtc" >&2; exit 1; }
 
 release="$(cat "$out/include/config/kernel.release")"
@@ -57,8 +61,7 @@ kernel_args=(
   O="$out"
   ARCH=arm64
   CROSS_COMPILE="$cross"
-  REAL_CC="$clang"
-  CLANG_TRIPLE=aarch64-linux-gnu-
+  CC="${cross}gcc"
   DTC_EXT="$dtc"
   CONFIG_BUILD_ARM64_DT_OVERLAY=y
   LOCALVERSION=
