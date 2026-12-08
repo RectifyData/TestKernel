@@ -383,8 +383,14 @@ static void mdss_fb_set_bl_brightness(struct led_classdev *led_cdev,
 	bl_lvl = mdss_fb_brightness_to_bl_level(mfd->panel_info, value);
 	pr_debug("%s: value %d bl_lvl %u\n", __func__, value, bl_lvl);
 
-	if (!IS_CALIB_MODE_BL(mfd) && (!mfd->ext_bl_ctrl || !value ||
-							!mfd->bl_level)) {
+	/*
+	 * The LED class value is the framework's requested brightness.
+	 * Always pass it through the normal MDSS path; Adaptive Display is
+	 * applied by mdss_fb_set_backlight() via ad_calc_bl.  Suppressing
+	 * writes while ext_bl_ctrl is active leaves the slider stuck at the
+	 * last non-zero value.
+	 */
+	if (!IS_CALIB_MODE_BL(mfd)) {
 		mutex_lock(&mfd->bl_lock);
 		mdss_fb_set_backlight(mfd, bl_lvl);
 		mutex_unlock(&mfd->bl_lock);
