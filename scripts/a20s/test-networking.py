@@ -62,6 +62,8 @@ def function_body(source, name):
 
 
 wcnss = (ROOT / "drivers/soc/qcom/wcnss/wcnss_wlan.c").read_text(encoding="utf-8")
+wcnss_vreg = (ROOT / "drivers/soc/qcom/wcnss/wcnss_vreg.c").read_text(encoding="utf-8")
+wcnss_header = (ROOT / "include/linux/wcnss_wlan.h").read_text(encoding="utf-8")
 qmi = (ROOT / "drivers/platform/msm/ipa/ipa_v2/ipa_qmi_service.c").read_text(encoding="utf-8")
 rmnet = (ROOT / "drivers/platform/msm/ipa/ipa_v2/rmnet_ipa.c").read_text(encoding="utf-8")
 qmi_header = (ROOT / "drivers/platform/msm/ipa/ipa_v2/ipa_qmi_service.h").read_text(encoding="utf-8")
@@ -130,6 +132,21 @@ require("ret = wcnss_parse_voltage_regulator" in trigger and
 require("devres_open_group" in trigger and "devres_close_group" in trigger and
         "devres_release_group" in trigger,
         "WCNSS startup must roll back resources from a failed attempt")
+require(trigger.index("if (penv->triggered)") < trigger.index("devres_open_group"),
+        "WCNSS successful repeated opens must not leak a new devres group")
+vreg_reset = function_body(wcnss_vreg, "wcnss_reset_vreg_state")
+require("pronto_vregs[i].regulator = NULL;" in vreg_reset and
+        "iris_vregs[i].regulator = NULL;" in vreg_reset and
+        "msm_wcnss_base = NULL;" in vreg_reset,
+        "WCNSS retry must clear regulator and global MMIO references")
+vreg_parse = function_body(wcnss_vreg, "wcnss_parse_voltage_regulator")
+require("wcnss_reset_vreg_state();" in vreg_parse and
+        "pronto_vregs[vreg_i].regulator = NULL;" in vreg_parse and
+        "iris_vregs[vreg_i].regulator = NULL;" in vreg_parse,
+        "optional/missing regulator lookups must not leave stale error pointers")
+require("void wcnss_reset_vreg_state(void);" in wcnss_header and
+        "wcnss_reset_vreg_state();" in trigger,
+        "WCNSS startup cleanup must reset vreg state after releasing devres")
 require("if (wakeup_source_initialized)" in trigger,
         "WCNSS must not trash an uninitialized wakeup source")
 require("penv->triggered = 0;" in trigger and "penv = NULL;" not in trigger,

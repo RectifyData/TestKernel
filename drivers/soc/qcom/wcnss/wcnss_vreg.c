@@ -237,11 +237,29 @@ wcnss_dt_parse_vreg_level(struct device *dev, int index,
 	return ret;
 }
 
+void wcnss_reset_vreg_state(void)
+{
+	int i;
+
+	msm_wcnss_base = NULL;
+	for (i = 0; i < PRONTO_REGULATORS; i++) {
+		pronto_vregs[i].regulator = NULL;
+		pronto_vregs[i].state = VREG_NULL_CONFIG;
+	}
+	for (i = 0; i < IRIS_REGULATORS; i++) {
+		iris_vregs[i].regulator = NULL;
+		iris_vregs[i].state = VREG_NULL_CONFIG;
+	}
+}
+
 int
 wcnss_parse_voltage_regulator(struct wcnss_wlan_config *wlan_config,
 			      struct device *dev)
 {
 	int rc, vreg_i;
+
+	/* Discard stale handles before beginning a fresh init attempt. */
+	wcnss_reset_vreg_state();
 
 	/* Parse pronto voltage regulators from device node */
 	for (vreg_i = 0; vreg_i < PRONTO_REGULATORS; vreg_i++) {
@@ -259,6 +277,7 @@ wcnss_parse_voltage_regulator(struct wcnss_wlan_config *wlan_config,
 				wcnss_log(DBG,
 				"Skip optional regulator configuration: %s\n",
 				pronto_vregs[vreg_i].name);
+				pronto_vregs[vreg_i].regulator = NULL;
 				continue;
 			}
 		}
@@ -291,6 +310,7 @@ wcnss_parse_voltage_regulator(struct wcnss_wlan_config *wlan_config,
 				wcnss_log(DBG,
 				"Skip optional regulator configuration: %s\n",
 				iris_vregs[vreg_i].name);
+				iris_vregs[vreg_i].regulator = NULL;
 				continue;
 			}
 		}

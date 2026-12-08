@@ -2814,6 +2814,10 @@ wcnss_trigger_config(struct platform_device *pdev)
 	void *devres_group;
 	bool wakeup_source_initialized = false;
 
+	/* Repeated opens after a successful start must not allocate a new group. */
+	if (penv->triggered)
+		return 0;
+
 	devres_group = devres_open_group(&pdev->dev, NULL, GFP_KERNEL);
 	if (!devres_group)
 		return -ENOMEM;
@@ -2848,9 +2852,7 @@ wcnss_trigger_config(struct platform_device *pdev)
 		goto fail;
 	}
 
-	/* make sure we are only triggered once */
-	if (penv->triggered)
-		return 0;
+	/* Mark the attempt active only after validation has succeeded. */
 	penv->triggered = 1;
 
 	/* initialize the WCNSS device configuration */
@@ -3282,6 +3284,7 @@ fail:
 	}
 	/* Roll back mappings, clocks and pinctrl acquired by this attempt. */
 	devres_release_group(&pdev->dev, devres_group);
+	wcnss_reset_vreg_state();
 	penv->msm_wcnss_base = NULL;
 	penv->wlan_config.msm_wcnss_base = NULL;
 	penv->riva_ccu_base = NULL;
