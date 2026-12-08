@@ -3250,7 +3250,7 @@ wcnss_trigger_config(struct platform_device *pdev)
 				unsigned int retry_delay_ms = 100U << pil_retry;
 
 				wcnss_log(INFO,
-					  "Retrying WCNSS PIL startup in %u ms\\n",
+					  "Retrying WCNSS PIL startup in %u ms\n",
 					  retry_delay_ms);
 				msleep(retry_delay_ms);
 			}
@@ -3258,7 +3258,7 @@ wcnss_trigger_config(struct platform_device *pdev)
 	} while (pil_retry++ < WCNSS_MAX_PIL_RETRY && IS_ERR(penv->pil));
 
 	if (!IS_ERR(penv->pil))
-		dev_info(&pdev->dev, "WCNSS PIL subsystem %s is online\\n",
+		dev_info(&pdev->dev, "WCNSS PIL subsystem %s is online\n",
 			 WCNSS_PIL_DEVICE);
 
 	if (IS_ERR(penv->pil)) {
@@ -3780,7 +3780,7 @@ wcnss_wlan_probe(struct platform_device *pdev)
 		penv = NULL;
 	} else {
 		dev_info(&pdev->dev,
-			 "WCNSS character devices /dev/%s and /dev/%s ready; waiting for userspace trigger\\n",
+			 "WCNSS character devices /dev/%s and /dev/%s ready; waiting for userspace trigger\n",
 			 DEVICE, CTRL_DEVICE);
 	}
 
