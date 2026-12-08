@@ -12,7 +12,10 @@ export ARCH=arm64
 out="${OUT_DIR:-$root/out}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
-git submodule update --init -- KernelSU-Next vendor/wireguard-linux-compat
+git submodule update --init -- KernelSU-Next vendor/wireguard-linux-compat drivers/staging/prima
+prima_src="$root/drivers/staging/prima"
+test -f "$prima_src/Kbuild" && test -f "$prima_src/CORE/HDD/src/wlan_hdd_main.c"
+python3 scripts/a20s/patch-prima-bt-sco.py "$prima_src"
 test "$(git -C KernelSU-Next rev-parse HEAD)" = "8af3d4fec33be32fa5d3f8dae4f380fac45bf2cd"
 # Official v3.4.0 manager build 33294 matches this pinned legacy commit.
 # Upstream Kbuild supports explicit overrides, avoiding tag loss in shallow builds.
@@ -64,6 +67,7 @@ for setting in CONFIG_ZRAM=y CONFIG_ZRAM_WRITEBACK=y CONFIG_ZRAM_WRITEBACK_MAX_M
   grep -Fxq "$setting" "$out/.config" || { echo "Missing ZRAM setting: $setting" >&2; exit 1; }
 done
 grep -Fxq CONFIG_MODVERSIONS=y "$out/.config" || { echo "Missing module ABI CRC support" >&2; exit 1; }
+grep -Fxq CONFIG_PRONTO_WLAN=m "$out/.config" || { echo "A20s Pronto WLAN must be built as a loadable module" >&2; exit 1; }
 # Match the vermagic embedded in vendor_samsung_a20s/lib/modules/pronto_wlan.ko.
 grep -Fxq 'CONFIG_LOCALVERSION="-perf-22853213"' "$out/.config" || { echo "WLAN vendor module release mismatch in kernel config" >&2; exit 1; }
 grep -Fxq '# CONFIG_LOCALVERSION_AUTO is not set' "$out/.config" || { echo "Unexpected automatic kernel localversion suffix" >&2; exit 1; }
@@ -123,6 +127,7 @@ make "${args[@]}" security/selinux/
 make -j"$jobs" "${args[@]}" drivers/kernelsu/ KSU_VERSION_OVERRIDE="$KSU_VERSION_OVERRIDE" KSU_VERSION_TAG_OVERRIDE="$KSU_VERSION_TAG_OVERRIDE"
 make -j"$jobs" "${args[@]}" KSU_VERSION_OVERRIDE="$KSU_VERSION_OVERRIDE" KSU_VERSION_TAG_OVERRIDE="$KSU_VERSION_TAG_OVERRIDE"
 test -s "$out/arch/arm64/boot/Image"
+test -s "$out/drivers/staging/prima/wlan.ko" || { echo "Pronto WLAN module was not built" >&2; exit 1; }
 # Confirm the linked kernel, not merely its Makefile output.
 "${cross}nm" "$out/vmlinux" > "$out/ksu-symbols.txt"
 for sym in kernelsu_init ksu_handle_sys_reboot ksu_handle_setresuid; do
