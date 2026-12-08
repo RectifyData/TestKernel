@@ -199,8 +199,12 @@ jobs:
           printf 'DEBUG kernel_layout_crc=<%s> module_layout_crc=<%s>\n' "$kernel_layout_crc" "$module_layout_crc"
           test -n "$kernel_layout_crc" && test -n "$module_layout_crc" && test "$module_layout_crc" = "$kernel_layout_crc" || { echo "Pronto module_layout CRC mismatch or missing record: module=$module_layout_crc kernel=$kernel_layout_crc" >&2; exit 1; }
           printf 'module=%s\nvermagic=%s\nmodule_layout_crc=%s\n' "$(modinfo -F name "$wlan_module")" "$module_vermagic" "$module_layout_crc" > out/wlan-module-verification.txt
-          "${CROSS_COMPILE}nm" out/vmlinux | grep -q wcnss_wlan_init
-          "${CROSS_COMPILE}nm" out/vmlinux | grep -q wcnss_wlan_probe
+          # These functions are local __init/driver symbols and may be discarded
+          # from the final vmlinux after init; verify their actual compiled object.
+          wcnss_wlan_obj="out/drivers/soc/qcom/wcnss/wcnss_wlan.o"
+          test -s "$wcnss_wlan_obj"
+          "${CROSS_COMPILE}nm" "$wcnss_wlan_obj" | grep -q wcnss_wlan_init
+          "${CROSS_COMPILE}nm" "$wcnss_wlan_obj" | grep -q wcnss_wlan_probe
       - name: Compile experimental F2FS fs-verity in separate output tree
         continue-on-error: true
         if: github.ref == 'refs/heads/a20s-modern-backports'
