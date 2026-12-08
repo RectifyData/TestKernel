@@ -10,6 +10,7 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/device.h>
 #include <linux/module.h>
 #include <linux/firmware.h>
 #include <linux/slab.h>
@@ -2810,6 +2811,23 @@ wcnss_trigger_config(struct platform_device *pdev)
 	int pil_retry = 0;
 	struct device_node *node = (&pdev->dev)->of_node;
 	int has_pronto_hw = of_property_read_bool(node, "qcom,has-pronto-hw");
+	void *devres_group;
+	bool wakeup_source_initialized = false;
+
+	devres_group = devres_open_group(&pdev->dev, NULL, GFP_KERNEL);
+	if (!devres_group)
+		return -ENOMEM;
+
+	if (!penv->wcnss_notif_hdle) {
+		penv->wcnss_notif_hdle =
+			subsys_notif_register_notifier("wcnss", &wnb);
+		if (IS_ERR(penv->wcnss_notif_hdle)) {
+			ret = PTR_ERR(penv->wcnss_notif_hdle);
+			penv->wcnss_notif_hdle = NULL;
+			devres_release_group(&pdev->dev, devres_group);
+			return ret;
+		}
+	}
 
 	is_pronto_vadc = of_property_read_bool(node, "qcom,is-pronto-vadc");
 	is_pronto_v3 = of_property_read_bool(node, "qcom,is-pronto-v3");
@@ -2824,9 +2842,9 @@ wcnss_trigger_config(struct platform_device *pdev)
 		penv->wlan_rx_buff_count = WCNSS_DEF_WLAN_RX_BUFF_COUNT;
 	}
 
-	rc = wcnss_parse_voltage_regulator(&penv->wlan_config, &pdev->dev);
-	if (rc) {
-		wcnss_log(ERR, "Failed to parse voltage regulators\n");
+	ret = wcnss_parse_voltage_regulator(&penv->wlan_config, &pdev->dev);
+	if (ret) {
+		wcnss_log(ERR, "Failed to parse voltage regulators: %d\n", ret);
 		goto fail;
 	}
 
@@ -2899,6 +2917,7 @@ wcnss_trigger_config(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&penv->wcnss_pm_qos_del_req, wcnss_pm_qos_enable_pc);
 
 	wakeup_source_init(&penv->wcnss_wake_lock, "wcnss");
+	wakeup_source_initialized = true;
 	/* Add pm_qos request to disable power collapse for DDR */
 	wcnss_disable_pc_add_req();
 
@@ -3228,22 +3247,25 @@ wcnss_trigger_config(struct platform_device *pdev)
 
 	if (IS_ERR(penv->pil)) {
 		wcnss_reset_fiq(false);
-		if (penv->wcnss_notif_hdle)
-			subsys_notif_unregister_notifier(penv->wcnss_notif_hdle,
-							 &wnb);
 		penv->pil = NULL;
 		goto fail_ioremap2;
 	}
 	/* Remove pm_qos request */
 	wcnss_disable_pc_remove_req();
+	devres_close_group(&pdev->dev, devres_group);
 
 	return 0;
 
 fail_ioremap2:
-	if (penv->fiq_reg)
+	if (penv->fiq_reg) {
 		iounmap(penv->fiq_reg);
+		penv->fiq_reg = NULL;
+	}
 fail_ioremap:
-	wakeup_source_trash(&penv->wcnss_wake_lock);
+	if (wakeup_source_initialized) {
+		wakeup_source_trash(&penv->wcnss_wake_lock);
+		wakeup_source_initialized = false;
+	}
 fail_res:
 	if (!has_pronto_hw)
 		wcnss_gpios_config(penv->gpios_5wire, false);
@@ -3254,9 +3276,34 @@ fail_res:
 fail_gpio_res:
 	wcnss_disable_pc_remove_req();
 fail:
-	if (penv->wcnss_notif_hdle)
+	if (penv->wcnss_notif_hdle) {
 		subsys_notif_unregister_notifier(penv->wcnss_notif_hdle, &wnb);
-	penv = NULL;
+		penv->wcnss_notif_hdle = NULL;
+	}
+	/* Roll back mappings, clocks and pinctrl acquired by this attempt. */
+	devres_release_group(&pdev->dev, devres_group);
+	penv->msm_wcnss_base = NULL;
+	penv->wlan_config.msm_wcnss_base = NULL;
+	penv->riva_ccu_base = NULL;
+	penv->pronto_a2xb_base = NULL;
+	penv->pronto_ccpu_base = NULL;
+	penv->pronto_saw2_base = NULL;
+	penv->pronto_pll_base = NULL;
+	penv->pronto_mcu_base = NULL;
+	penv->pronto_qfuse = NULL;
+	penv->wlan_tx_status = NULL;
+	penv->wlan_tx_phy_aborts = NULL;
+	penv->wlan_brdg_err_source = NULL;
+	penv->alarms_txctl = NULL;
+	penv->alarms_tactl = NULL;
+	penv->pinctrl = NULL;
+	penv->wcnss_5wire_active = NULL;
+	penv->wcnss_5wire_suspend = NULL;
+	penv->wcnss_gpio_active = NULL;
+	penv->use_pinctrl = 0;
+	penv->snoc_wcnss = NULL;
+	/* Keep the probed cdev/context alive so userspace can retry startup. */
+	penv->triggered = 0;
 	return ret;
 }
 

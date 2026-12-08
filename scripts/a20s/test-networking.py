@@ -86,8 +86,16 @@ require("return IS_ERR(pin_state) ? PTR_ERR(pin_state) : -EINVAL;" in pinctrl,
 
 # The A20s vendor CNSS daemon uses the CLD80211 generic-netlink family.
 config = (ROOT / "arch/arm64/configs/a20s_eur_open_defconfig").read_text(encoding="utf-8")
-require(re.search(r"^CONFIG_CNSS_GENL=y$", config, re.M) is not None,
-        "A20s vendor cnss-daemon requires CONFIG_CNSS_GENL=y")
+for setting in (
+    "CONFIG_WCNSS_CORE=y",
+    "CONFIG_WCNSS_CORE_PRONTO=y",
+    "CONFIG_WCNSS_MEM_PRE_ALLOC=y",
+    "CONFIG_CLD_LL_CORE=y",
+    "CONFIG_CNSS_UTILS=y",
+    "CONFIG_CNSS_GENL=y",
+):
+    require(re.search(r"^" + re.escape(setting) + r"$", config, re.M) is not None,
+            f"A20s vendor Wi-Fi stack requires {setting}")
 genl = (ROOT / "drivers/net/wireless/cnss_genl/cnss_nl.c").read_text(encoding="utf-8")
 require('"cld80211"' in genl and "genl_register_family_with_ops_groups" in genl,
         "CNSS_GENL must register the CLD80211 netlink family")
@@ -113,6 +121,22 @@ node_open = function_body(wcnss, "wcnss_node_open")
 require("WCNSS startup failed: %d" in node_open and "return rc;" in node_open and
         "return -EFAULT;" not in node_open,
         "WCNSS must expose the real firmware/power-up error to wcnss-service")
+
+# WCNSS startup is retryable after a failed userspace-triggered bring-up.
+trigger = function_body(wcnss, "wcnss_trigger_config")
+require("ret = wcnss_parse_voltage_regulator" in trigger and
+        "goto fail;" in trigger,
+        "WCNSS regulator parsing errors must propagate to the caller")
+require("devres_open_group" in trigger and "devres_close_group" in trigger and
+        "devres_release_group" in trigger,
+        "WCNSS startup must roll back resources from a failed attempt")
+require("if (wakeup_source_initialized)" in trigger,
+        "WCNSS must not trash an uninitialized wakeup source")
+require("penv->triggered = 0;" in trigger and "penv = NULL;" not in trigger,
+        "WCNSS failure must reset startup state without orphaning its cdev context")
+require("subsys_notif_register_notifier" in trigger and
+        "penv->wcnss_notif_hdle = NULL;" in trigger,
+        "WCNSS retry must re-register its subsystem notifier safely")
 
 # IPA filter replacement/deletion must use metadata for the installed rule,
 # not the mutable cache populated by the next modem request.

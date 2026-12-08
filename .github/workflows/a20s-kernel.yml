@@ -166,6 +166,388 @@ jobs:
         env:
           HOSTCFLAGS: -fcommon
         run: JOBS="$(nproc)" ./build_kernel.sh
+      - name: Verify A20s WCNSS platform driver is linked
+        run: |
+          for setting in CONFIG_WCNSS_CORE=y CONFIG_WCNSS_CORE_PRONTO=y CONFIG_CNSS_GENL=y; do
+            grep -Fxq "$setting" out/.config || { echo "Missing built-in Wi-Fi setting: $setting" >&2; exit 1; }
+          done
+          test -s out/drivers/soc/qcom/wcnss/wcnsscore.o
+          "${CROSS_COMPILE}nm" out/vmlinux | grep -Eq '[[:space:]]wcnss_wlan_init
+        continue-on-error: true
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        env:
+          HOSTCFLAGS: -fcommon
+        run: |
+          set -euo pipefail
+          testout="$RUNNER_TEMP/a20s-verity"
+          mkdir -p "$testout"
+          cp out/.config "$testout/.config"
+          scripts/config --file "$testout/.config" -e F2FS_FS -e F2FS_FS_XATTR -e FS_VERITY
+          args=(O="$testout" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" REAL_CC="$PWD/toolchain/llvm-arm-toolchain-ship/10.0/bin/clang" CLANG_TRIPLE=aarch64-linux-gnu- DTC_EXT="$PWD/tools/dtc" CONFIG_BUILD_ARM64_DT_OVERLAY=y)
+          make "${args[@]}" olddefconfig
+          for setting in CONFIG_F2FS_FS=y CONFIG_F2FS_FS_XATTR=y CONFIG_FS_VERITY=y; do
+            grep -Fxq "$setting" "$testout/.config"
+          done
+          make -j"$(nproc)" "${args[@]}" prepare scripts
+          make -j"$(nproc)" "${args[@]}" fs/verity/ fs/f2fs/
+          test -s "$testout/fs/verity/built-in.o"
+          test -s "$testout/fs/f2fs/built-in.o"
+          grep -Fxq '# CONFIG_FS_VERITY is not set' out/.config
+      - name: Verify build outputs
+        run: |
+          mkdir artifacts
+          cp out/arch/arm64/boot/{Image,Image.gz,Image.gz-dtb} artifacts/
+          cp out/.config artifacts/kernel.config
+          # Never publish the diagnostic UTS release spoof as a normal GSI build.
+          grep -Fxq '# CONFIG_A20S_ANDROID_510_UTS_COMPAT is not set' artifacts/kernel.config
+          grep -Fxq '# CONFIG_A20S_ANDROID_61_UTS_COMPAT is not set' artifacts/kernel.config
+          cp out/ksu-version.txt artifacts/ksu-version.txt
+          cp scripts/a20s/zram-writeback.sh scripts/a20s/ZRAM-WRITEBACK.md scripts/a20s/MOPS-EMU.md scripts/a20s/BUILD-VALIDATION.md artifacts/
+          # Reject a release that would cause enforcing Android init to abort.
+          for setting in CONFIG_BLK_CGROUP=y CONFIG_CFQ_GROUP_IOSCHED=y CONFIG_BLK_DEV_THROTTLING=y; do
+            grep -Fxq "$setting" artifacts/kernel.config
+          done
+          grep -Fxq CONFIG_SECURITY_SELINUX=y artifacts/kernel.config
+          grep -Fxq CONFIG_DEVTMPFS=y artifacts/kernel.config
+          grep -Fxq CONFIG_DEVTMPFS_MOUNT=y artifacts/kernel.config
+          grep -Fxq CONFIG_SERIAL_MSM=y artifacts/kernel.config
+          grep -Fxq CONFIG_SERIAL_MSM_CONSOLE=y artifacts/kernel.config
+          test -s out/drivers/tty/serial/msm_serial.o
+          grep -Fxq CONFIG_SECURITY_SELINUX_DEVELOP=y artifacts/kernel.config
+          grep -Fxq '# CONFIG_SECURITY_SELINUX_GSI_PERMISSIVE is not set' artifacts/kernel.config
+          grep -Fxq CONFIG_ARM64_LEGACY_ISA_EMULATION=y artifacts/kernel.config
+          test -s out/arch/arm64/kernel/isa_emu.o
+          "${CROSS_COMPILE}as" -o "$RUNNER_TEMP/isa-smoke.o" scripts/a20s/isa-smoke.S
+          "${CROSS_COMPILE}ld" -static -e _start -o artifacts/isa-smoke "$RUNNER_TEMP/isa-smoke.o"
+          "${CROSS_COMPILE}nm" out/vmlinux > "$RUNNER_TEMP/isa-symbols.txt"
+          grep -E '[[:space:]]isa_emu_handler$' "$RUNNER_TEMP/isa-symbols.txt" > artifacts/isa-verification.txt
+          printf '%s\n' 'Scalar LSE/RCpc translator linked; smoke executable assembled, runtime untested.' >> artifacts/isa-verification.txt
+          cp scripts/a20s/ISA-TRANSLATION.md artifacts/
+          cp scripts/a20s/bpf-smoke.c artifacts/
+          grep -Fxq CONFIG_ARM64_MOPS_EMULATION=y artifacts/kernel.config
+          grep -Fxq '# CONFIG_ARM64_SVE_EMULATION is not set' artifacts/kernel.config
+          sh -n artifacts/zram-writeback.sh
+          for setting in CONFIG_ZRAM=y CONFIG_ZRAM_WRITEBACK=y CONFIG_ZRAM_WRITEBACK_MAX_MIB=3072; do
+            grep -Fxq "$setting" artifacts/kernel.config
+          done
+          "${CROSS_COMPILE}nm" out/vmlinux > "$RUNNER_TEMP/zram-symbols.txt"
+          for symbol in dev_attr_backing_dev dev_attr_writeback dev_attr_writeback_limit dev_attr_bd_stat; do
+            grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing ZRAM writeback symbol: $symbol"; exit 1; }
+          done
+          printf '%s\n' "ZRAM writeback linked; backing capacity cap: 3072 MiB; physical backing storage and runtime untested." > artifacts/zram-verification.txt
+          cp out/kernel-capabilities.json artifacts/kernel-capabilities.json
+          cp scripts/a20s/collect-boot-evidence.sh scripts/a20s/BOOT-EVIDENCE.md artifacts/
+          bash -n artifacts/collect-boot-evidence.sh
+          printf '%s\n' "$GITHUB_SHA" > artifacts/source-commit.txt
+          cat out/include/config/kernel.release > artifacts/kernel-release.txt
+          for symbol in sys_close_range sys_epoll_pwait2 compat_sys_epoll_pwait2 sys_pidfd_open sys_pidfd_send_signal sys_process_mrelease cgroup_bpf_query; do
+            grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing linked ABI symbol: $symbol"; exit 1; }
+          done
+          cc -Wall -Wextra -Werror -fsyntax-only scripts/a20s/modern-abi-smoke.c
+          cp scripts/a20s/modern-abi-smoke.c artifacts/
+
+          if grep -Fxq CONFIG_A20S_ANDROID_61_UTS_COMPAT=y artifacts/kernel.config; then
+            grep -Eq '^4\.9\.227([.-]|$)' artifacts/kernel-release.txt
+            strings out/vmlinux > "$RUNNER_TEMP/kernel-strings.txt"
+            grep -Fxq '6.1.57-a20s-compat' "$RUNNER_TEMP/kernel-strings.txt"
+            printf '%s\n' '6.1.57-a20s-compat' > artifacts/userspace-release.txt
+          elif grep -Fxq CONFIG_A20S_ANDROID_510_UTS_COMPAT=y artifacts/kernel.config; then
+            grep -Eq '^4\.9\.227([.-]|$)' artifacts/kernel-release.txt
+            strings out/vmlinux > "$RUNNER_TEMP/kernel-strings.txt"
+            spoofed="$(sed -n 's/^CONFIG_A20S_ANDROID_510_UTS_RELEASE="\(.*\)"$/\1/p' artifacts/kernel.config)"
+            test -n "$spoofed"
+            grep -Eq '^5\.10(\.|$)' "$spoofed"
+            grep -Fxq "$spoofed" "$RUNNER_TEMP/kernel-strings.txt"
+            printf '%s\n' "$spoofed" > artifacts/userspace-release.txt
+          else
+            cp artifacts/kernel-release.txt artifacts/userspace-release.txt
+          fi
+          mkdir artifacts/device-tree
+          cp arch/arm64/boot/dts/qcom/sdm450-pmi632.dts arch/arm64/boot/dts/qcom/sdm450-pmi632-mtp-s3-S86117AA1.dts artifacts/device-tree/
+          for f in out/arch/arm64/boot/dts/qcom/sdm450-pmi632.dtb out/arch/arm64/boot/dts/qcom/sdm450-pmi632-mtp-s3-S86117AA1.dtbo; do
+            if [ -s "$f" ]; then cp "$f" artifacts/device-tree/; fi
+          done
+          (cd artifacts/device-tree && sha256sum * > SHA256SUMS)
+          tar -czf artifacts/device-tree.tar.gz -C artifacts device-tree
+          rm -r artifacts/device-tree
+          gzip -t artifacts/Image.gz
+          gzip -dc artifacts/Image.gz | cmp - artifacts/Image
+          grep -Fxq CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE=y artifacts/kernel.config
+          test -s artifacts/Image.gz-dtb
+      - name: Verify Android Uprobe BPF support
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        run: |
+          for setting in CONFIG_ARCH_SUPPORTS_UPROBES=y CONFIG_UPROBE_EVENT=y CONFIG_UPROBES=y CONFIG_BPF_EVENTS=y; do
+            grep -Fxq "$setting" artifacts/kernel.config || { echo "Missing $setting"; exit 1; }
+          done
+          grep -q bpf_jit_kallsyms net/core/sysctl_net_core.c
+          test -s out/kernel/events/uprobes.o
+      - name: Verify staged EROFS and LRU code
+        continue-on-error: true
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        run: |
+          grep -Fxq 'CONFIG_EROFS_FS=y' artifacts/kernel.config
+          grep -Fxq 'CONFIG_EROFS_FS_ZIP=y' artifacts/kernel.config
+          grep -Fxq 'CONFIG_CGROUPS=y' artifacts/kernel.config
+          grep -Fxq 'CONFIG_CPUSETS=y' artifacts/kernel.config
+          # htab_lru_map_ops / htab_lru_percpu_map_ops are the v5.10 names
+          # (htab_lru_ops / htab_lru_percpu_ops before the BPF port).
+          for symbol in bpf_lru_init htab_lru_map_ops htab_lru_percpu_map_ops erofs_fs_type erofs_lz4_decompress_safe_partial; do
+            grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing staged backport symbol: $symbol"; exit 1; }
+          done
+          for setting in CONFIG_BPF=y CONFIG_BPF_SYSCALL=y CONFIG_BPF_JIT=y CONFIG_CGROUP_BPF=y CONFIG_NETFILTER_XT_MATCH_BPF=y CONFIG_NET_CLS_BPF=y CONFIG_NET_CLS_ACT=y CONFIG_NET_ACT_BPF=y CONFIG_NET_SCH_INGRESS=y; do
+            grep -Fxq "$setting" artifacts/kernel.config || { echo "Missing networking capability: $setting"; exit 1; }
+          done
+          for symbol in bpf_skb_load_bytes_relative bpf_get_socket_cookie bpf_get_socket_uid bpf_prog_get_type_path; do
+            grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing linked BPF symbol: $symbol"; exit 1; }
+          done
+          printf '%s\n' 'EROFS and LRU code linked; cpuset enabled. Required BPF networking config and helper symbols checked. BPF runtime untested. fs-verity not enabled.' > artifacts/backport-verification.txt
+          cp scripts/a20s/{BACKPORTS,CGROUP-BACKPORT,FSVERITY-BACKPORT,BPF-FREEZE,MANUAL-BUILD}.md artifacts/
+      - name: Generate standalone Samsung A20s boot.img
+        run: |
+          python3 scripts/a20s/make-boot-image.py artifacts/Image.gz-dtb artifacts/A20s-KSU-3.4.0-boot.img --info artifacts/boot-image-info.json
+          test "$(stat -c %s artifacts/A20s-KSU-3.4.0-boot.img)" -eq 67108864
+          printf '%s\n' 'Standalone Android boot image v1 for the A20s normal boot partition.' > artifacts/boot-image-status.txt
+          printf '%s\n' 'Image includes the appended DTB, Samsung SignerVer02 compatibility block, and 64 MiB partition footer.' >> artifacts/boot-image-status.txt
+          printf '%s\n' 'This image is not a recovery.img; recovery ramdisk and hardware boot are not verified.' >> artifacts/boot-image-status.txt
+          printf 'Source commit: %s\nWorkflow run: %s/%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> artifacts/boot-image-status.txt
+          cd artifacts
+          rm -f SHA256SUMS
+          sha256sum * > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: A20s-kernel
+          path: artifacts/
+      - name: Publish kernel release
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/a20s-modern-backports'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          release_tag="a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if ! python3 scripts/a20s/release-notes.py > "$RUNNER_TEMP/a20s-changelog.md"; then
+            printf 'Experimental rebuild of %s. Changelog comparison unavailable. Device boot compatibility is unverified.\n' "$GITHUB_SHA" > "$RUNNER_TEMP/a20s-changelog.md"
+          fi
+
+          cat >> "$RUNNER_TEMP/a20s-changelog.md" <<'EOF'
+
+          ## Build status
+
+          This is an experimental kernel build. Physical-device boot and runtime hardware compatibility have not been verified.
+          EOF
+
+          # Publish a normal GitHub Release. GitHub still associates a tag with
+          # each release; the key distinction is that this is not marked prerelease.
+          gh release create "$release_tag" artifacts/* \
+            --target "$GITHUB_SHA" \
+            --title "A20s kernel (experimental) ${GITHUB_SHA:0:8}" \
+            --latest \
+            --notes-file "$RUNNER_TEMP/a20s-changelog.md"
+
+          # Verify the release was published as a regular, non-draft release
+          # and that the compiled artifacts were attached successfully.
+          release_json="$(gh release view "$release_tag" --json isDraft,isPrerelease,url,assets)"
+          jq -e '
+            .isDraft == false and
+            .isPrerelease == false and
+            (.assets | length) > 0
+          ' <<< "$release_json" >/dev/null
+
+          release_url="$(jq -r '.url' <<< "$release_json")"
+          asset_count="$(jq '.assets | length' <<< "$release_json")"
+          echo "Published regular GitHub Release: $release_url"
+          echo "Verified release assets: $asset_count"
+
+          "${CROSS_COMPILE}nm" out/vmlinux | grep -Eq '[[:space:]]wcnss_wlan_probe
+        continue-on-error: true
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        env:
+          HOSTCFLAGS: -fcommon
+        run: |
+          set -euo pipefail
+          testout="$RUNNER_TEMP/a20s-verity"
+          mkdir -p "$testout"
+          cp out/.config "$testout/.config"
+          scripts/config --file "$testout/.config" -e F2FS_FS -e F2FS_FS_XATTR -e FS_VERITY
+          args=(O="$testout" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" REAL_CC="$PWD/toolchain/llvm-arm-toolchain-ship/10.0/bin/clang" CLANG_TRIPLE=aarch64-linux-gnu- DTC_EXT="$PWD/tools/dtc" CONFIG_BUILD_ARM64_DT_OVERLAY=y)
+          make "${args[@]}" olddefconfig
+          for setting in CONFIG_F2FS_FS=y CONFIG_F2FS_FS_XATTR=y CONFIG_FS_VERITY=y; do
+            grep -Fxq "$setting" "$testout/.config"
+          done
+          make -j"$(nproc)" "${args[@]}" prepare scripts
+          make -j"$(nproc)" "${args[@]}" fs/verity/ fs/f2fs/
+          test -s "$testout/fs/verity/built-in.o"
+          test -s "$testout/fs/f2fs/built-in.o"
+          grep -Fxq '# CONFIG_FS_VERITY is not set' out/.config
+      - name: Verify build outputs
+        run: |
+          mkdir artifacts
+          cp out/arch/arm64/boot/{Image,Image.gz,Image.gz-dtb} artifacts/
+          cp out/.config artifacts/kernel.config
+          # Never publish the diagnostic UTS release spoof as a normal GSI build.
+          grep -Fxq '# CONFIG_A20S_ANDROID_510_UTS_COMPAT is not set' artifacts/kernel.config
+          grep -Fxq '# CONFIG_A20S_ANDROID_61_UTS_COMPAT is not set' artifacts/kernel.config
+          cp out/ksu-version.txt artifacts/ksu-version.txt
+          cp scripts/a20s/zram-writeback.sh scripts/a20s/ZRAM-WRITEBACK.md scripts/a20s/MOPS-EMU.md scripts/a20s/BUILD-VALIDATION.md artifacts/
+          # Reject a release that would cause enforcing Android init to abort.
+          for setting in CONFIG_BLK_CGROUP=y CONFIG_CFQ_GROUP_IOSCHED=y CONFIG_BLK_DEV_THROTTLING=y; do
+            grep -Fxq "$setting" artifacts/kernel.config
+          done
+          grep -Fxq CONFIG_SECURITY_SELINUX=y artifacts/kernel.config
+          grep -Fxq CONFIG_DEVTMPFS=y artifacts/kernel.config
+          grep -Fxq CONFIG_DEVTMPFS_MOUNT=y artifacts/kernel.config
+          grep -Fxq CONFIG_SERIAL_MSM=y artifacts/kernel.config
+          grep -Fxq CONFIG_SERIAL_MSM_CONSOLE=y artifacts/kernel.config
+          test -s out/drivers/tty/serial/msm_serial.o
+          grep -Fxq CONFIG_SECURITY_SELINUX_DEVELOP=y artifacts/kernel.config
+          grep -Fxq '# CONFIG_SECURITY_SELINUX_GSI_PERMISSIVE is not set' artifacts/kernel.config
+          grep -Fxq CONFIG_ARM64_LEGACY_ISA_EMULATION=y artifacts/kernel.config
+          test -s out/arch/arm64/kernel/isa_emu.o
+          "${CROSS_COMPILE}as" -o "$RUNNER_TEMP/isa-smoke.o" scripts/a20s/isa-smoke.S
+          "${CROSS_COMPILE}ld" -static -e _start -o artifacts/isa-smoke "$RUNNER_TEMP/isa-smoke.o"
+          "${CROSS_COMPILE}nm" out/vmlinux > "$RUNNER_TEMP/isa-symbols.txt"
+          grep -E '[[:space:]]isa_emu_handler$' "$RUNNER_TEMP/isa-symbols.txt" > artifacts/isa-verification.txt
+          printf '%s\n' 'Scalar LSE/RCpc translator linked; smoke executable assembled, runtime untested.' >> artifacts/isa-verification.txt
+          cp scripts/a20s/ISA-TRANSLATION.md artifacts/
+          cp scripts/a20s/bpf-smoke.c artifacts/
+          grep -Fxq CONFIG_ARM64_MOPS_EMULATION=y artifacts/kernel.config
+          grep -Fxq '# CONFIG_ARM64_SVE_EMULATION is not set' artifacts/kernel.config
+          sh -n artifacts/zram-writeback.sh
+          for setting in CONFIG_ZRAM=y CONFIG_ZRAM_WRITEBACK=y CONFIG_ZRAM_WRITEBACK_MAX_MIB=3072; do
+            grep -Fxq "$setting" artifacts/kernel.config
+          done
+          "${CROSS_COMPILE}nm" out/vmlinux > "$RUNNER_TEMP/zram-symbols.txt"
+          for symbol in dev_attr_backing_dev dev_attr_writeback dev_attr_writeback_limit dev_attr_bd_stat; do
+            grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing ZRAM writeback symbol: $symbol"; exit 1; }
+          done
+          printf '%s\n' "ZRAM writeback linked; backing capacity cap: 3072 MiB; physical backing storage and runtime untested." > artifacts/zram-verification.txt
+          cp out/kernel-capabilities.json artifacts/kernel-capabilities.json
+          cp scripts/a20s/collect-boot-evidence.sh scripts/a20s/BOOT-EVIDENCE.md artifacts/
+          bash -n artifacts/collect-boot-evidence.sh
+          printf '%s\n' "$GITHUB_SHA" > artifacts/source-commit.txt
+          cat out/include/config/kernel.release > artifacts/kernel-release.txt
+          for symbol in sys_close_range sys_epoll_pwait2 compat_sys_epoll_pwait2 sys_pidfd_open sys_pidfd_send_signal sys_process_mrelease cgroup_bpf_query; do
+            grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing linked ABI symbol: $symbol"; exit 1; }
+          done
+          cc -Wall -Wextra -Werror -fsyntax-only scripts/a20s/modern-abi-smoke.c
+          cp scripts/a20s/modern-abi-smoke.c artifacts/
+
+          if grep -Fxq CONFIG_A20S_ANDROID_61_UTS_COMPAT=y artifacts/kernel.config; then
+            grep -Eq '^4\.9\.227([.-]|$)' artifacts/kernel-release.txt
+            strings out/vmlinux > "$RUNNER_TEMP/kernel-strings.txt"
+            grep -Fxq '6.1.57-a20s-compat' "$RUNNER_TEMP/kernel-strings.txt"
+            printf '%s\n' '6.1.57-a20s-compat' > artifacts/userspace-release.txt
+          elif grep -Fxq CONFIG_A20S_ANDROID_510_UTS_COMPAT=y artifacts/kernel.config; then
+            grep -Eq '^4\.9\.227([.-]|$)' artifacts/kernel-release.txt
+            strings out/vmlinux > "$RUNNER_TEMP/kernel-strings.txt"
+            spoofed="$(sed -n 's/^CONFIG_A20S_ANDROID_510_UTS_RELEASE="\(.*\)"$/\1/p' artifacts/kernel.config)"
+            test -n "$spoofed"
+            grep -Eq '^5\.10(\.|$)' "$spoofed"
+            grep -Fxq "$spoofed" "$RUNNER_TEMP/kernel-strings.txt"
+            printf '%s\n' "$spoofed" > artifacts/userspace-release.txt
+          else
+            cp artifacts/kernel-release.txt artifacts/userspace-release.txt
+          fi
+          mkdir artifacts/device-tree
+          cp arch/arm64/boot/dts/qcom/sdm450-pmi632.dts arch/arm64/boot/dts/qcom/sdm450-pmi632-mtp-s3-S86117AA1.dts artifacts/device-tree/
+          for f in out/arch/arm64/boot/dts/qcom/sdm450-pmi632.dtb out/arch/arm64/boot/dts/qcom/sdm450-pmi632-mtp-s3-S86117AA1.dtbo; do
+            if [ -s "$f" ]; then cp "$f" artifacts/device-tree/; fi
+          done
+          (cd artifacts/device-tree && sha256sum * > SHA256SUMS)
+          tar -czf artifacts/device-tree.tar.gz -C artifacts device-tree
+          rm -r artifacts/device-tree
+          gzip -t artifacts/Image.gz
+          gzip -dc artifacts/Image.gz | cmp - artifacts/Image
+          grep -Fxq CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE=y artifacts/kernel.config
+          test -s artifacts/Image.gz-dtb
+      - name: Verify Android Uprobe BPF support
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        run: |
+          for setting in CONFIG_ARCH_SUPPORTS_UPROBES=y CONFIG_UPROBE_EVENT=y CONFIG_UPROBES=y CONFIG_BPF_EVENTS=y; do
+            grep -Fxq "$setting" artifacts/kernel.config || { echo "Missing $setting"; exit 1; }
+          done
+          grep -q bpf_jit_kallsyms net/core/sysctl_net_core.c
+          test -s out/kernel/events/uprobes.o
+      - name: Verify staged EROFS and LRU code
+        continue-on-error: true
+        if: github.ref == 'refs/heads/a20s-modern-backports'
+        run: |
+          grep -Fxq 'CONFIG_EROFS_FS=y' artifacts/kernel.config
+          grep -Fxq 'CONFIG_EROFS_FS_ZIP=y' artifacts/kernel.config
+          grep -Fxq 'CONFIG_CGROUPS=y' artifacts/kernel.config
+          grep -Fxq 'CONFIG_CPUSETS=y' artifacts/kernel.config
+          # htab_lru_map_ops / htab_lru_percpu_map_ops are the v5.10 names
+          # (htab_lru_ops / htab_lru_percpu_ops before the BPF port).
+          for symbol in bpf_lru_init htab_lru_map_ops htab_lru_percpu_map_ops erofs_fs_type erofs_lz4_decompress_safe_partial; do
+            grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing staged backport symbol: $symbol"; exit 1; }
+          done
+          for setting in CONFIG_BPF=y CONFIG_BPF_SYSCALL=y CONFIG_BPF_JIT=y CONFIG_CGROUP_BPF=y CONFIG_NETFILTER_XT_MATCH_BPF=y CONFIG_NET_CLS_BPF=y CONFIG_NET_CLS_ACT=y CONFIG_NET_ACT_BPF=y CONFIG_NET_SCH_INGRESS=y; do
+            grep -Fxq "$setting" artifacts/kernel.config || { echo "Missing networking capability: $setting"; exit 1; }
+          done
+          for symbol in bpf_skb_load_bytes_relative bpf_get_socket_cookie bpf_get_socket_uid bpf_prog_get_type_path; do
+            grep -Eq "[[:space:]]$symbol$" "$RUNNER_TEMP/zram-symbols.txt" || { echo "Missing linked BPF symbol: $symbol"; exit 1; }
+          done
+          printf '%s\n' 'EROFS and LRU code linked; cpuset enabled. Required BPF networking config and helper symbols checked. BPF runtime untested. fs-verity not enabled.' > artifacts/backport-verification.txt
+          cp scripts/a20s/{BACKPORTS,CGROUP-BACKPORT,FSVERITY-BACKPORT,BPF-FREEZE,MANUAL-BUILD}.md artifacts/
+      - name: Generate standalone Samsung A20s boot.img
+        run: |
+          python3 scripts/a20s/make-boot-image.py artifacts/Image.gz-dtb artifacts/A20s-KSU-3.4.0-boot.img --info artifacts/boot-image-info.json
+          test "$(stat -c %s artifacts/A20s-KSU-3.4.0-boot.img)" -eq 67108864
+          printf '%s\n' 'Standalone Android boot image v1 for the A20s normal boot partition.' > artifacts/boot-image-status.txt
+          printf '%s\n' 'Image includes the appended DTB, Samsung SignerVer02 compatibility block, and 64 MiB partition footer.' >> artifacts/boot-image-status.txt
+          printf '%s\n' 'This image is not a recovery.img; recovery ramdisk and hardware boot are not verified.' >> artifacts/boot-image-status.txt
+          printf 'Source commit: %s\nWorkflow run: %s/%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> artifacts/boot-image-status.txt
+          cd artifacts
+          rm -f SHA256SUMS
+          sha256sum * > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: A20s-kernel
+          path: artifacts/
+      - name: Publish kernel release
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/a20s-modern-backports'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          release_tag="a20s-kernel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if ! python3 scripts/a20s/release-notes.py > "$RUNNER_TEMP/a20s-changelog.md"; then
+            printf 'Experimental rebuild of %s. Changelog comparison unavailable. Device boot compatibility is unverified.\n' "$GITHUB_SHA" > "$RUNNER_TEMP/a20s-changelog.md"
+          fi
+
+          cat >> "$RUNNER_TEMP/a20s-changelog.md" <<'EOF'
+
+          ## Build status
+
+          This is an experimental kernel build. Physical-device boot and runtime hardware compatibility have not been verified.
+          EOF
+
+          # Publish a normal GitHub Release. GitHub still associates a tag with
+          # each release; the key distinction is that this is not marked prerelease.
+          gh release create "$release_tag" artifacts/* \
+            --target "$GITHUB_SHA" \
+            --title "A20s kernel (experimental) ${GITHUB_SHA:0:8}" \
+            --latest \
+            --notes-file "$RUNNER_TEMP/a20s-changelog.md"
+
+          # Verify the release was published as a regular, non-draft release
+          # and that the compiled artifacts were attached successfully.
+          release_json="$(gh release view "$release_tag" --json isDraft,isPrerelease,url,assets)"
+          jq -e '
+            .isDraft == false and
+            .isPrerelease == false and
+            (.assets | length) > 0
+          ' <<< "$release_json" >/dev/null
+
+          release_url="$(jq -r '.url' <<< "$release_json")"
+          asset_count="$(jq '.assets | length' <<< "$release_json")"
+          echo "Published regular GitHub Release: $release_url"
+          echo "Verified release assets: $asset_count"
+
       - name: Compile experimental F2FS fs-verity in separate output tree
         continue-on-error: true
         if: github.ref == 'refs/heads/a20s-modern-backports'
