@@ -2,7 +2,7 @@ name: A20s kernel
 on:
   workflow_dispatch:
   push:
-    branches: [a20s-modern-backports]
+    branches: [a20s-modern-backports, fix/pronto-wlan-module-abi]
     paths:
       - 'drivers/android/**'
       - 'drivers/input/misc/abov_sar*.c'
@@ -49,6 +49,7 @@ on:
       - 'arch/arm64/include/asm/unistd*.h'
       - 'scripts/a20s/modern-abi-smoke.c'
       - 'build_kernel.sh'
+      - 'scripts/a20s/build-pronto-module.sh'
       - 'init/Kconfig'
       - 'scripts/a20s/check-cg-skb-socket-lookup.py'
       - 'scripts/a20s/bpf-smoke.c'
@@ -93,7 +94,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y bc bison flex libssl-dev libelf-dev python3-yaml
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev python3-yaml kmod
       - name: Validate workflow and shell syntax
         run: |
           python3 - <<'PY'
@@ -166,6 +167,15 @@ jobs:
         env:
           HOSTCFLAGS: -fcommon
         run: JOBS="$(nproc)" ./build_kernel.sh
+      - name: Build ABI-matched A20s Pronto WLAN module
+        env:
+          HOSTCFLAGS: -fcommon
+        run: |
+          bash -n scripts/a20s/build-pronto-module.sh
+          bash scripts/a20s/build-pronto-module.sh
+          test -s out/a20s-pronto/pronto_wlan.ko
+          test -s out/a20s-pronto/module-info.txt
+          test -s out/a20s-pronto/module-layout-crc.txt
       - name: Verify A20s WCNSS platform driver is linked
         run: |
           set -euo pipefail
@@ -204,6 +214,9 @@ jobs:
           mkdir artifacts
           cp out/arch/arm64/boot/{Image,Image.gz,Image.gz-dtb} artifacts/
           cp out/.config artifacts/kernel.config
+          # Release the Pronto module compiled against this exact kernel ABI.
+          cp out/a20s-pronto/pronto_wlan.ko artifacts/pronto_wlan.ko
+          cp out/a20s-pronto/{source-revision.txt,kernel-release.txt,module-layout-crc.txt,module-info.txt,SHA256SUMS} artifacts/
           # Never publish the diagnostic UTS release spoof as a normal GSI build.
           grep -Fxq '# CONFIG_A20S_ANDROID_510_UTS_COMPAT is not set' artifacts/kernel.config
           grep -Fxq '# CONFIG_A20S_ANDROID_61_UTS_COMPAT is not set' artifacts/kernel.config
