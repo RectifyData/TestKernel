@@ -129,6 +129,9 @@ require("mutex_lock(&penv->init_lock);" in node_open and
 probe = function_body(wcnss, "wcnss_wlan_probe")
 require("mutex_init(&penv->init_lock);" in probe,
         "WCNSS startup mutex must be initialised before cdev registration")
+require("WCNSS character devices /dev/%s and /dev/%s ready" in probe and
+        "waiting for userspace trigger" in probe,
+        "WCNSS probe must confirm both device nodes are registered before userspace startup")
 
 # WCNSS startup is retryable after a failed userspace-triggered bring-up.
 trigger = function_body(wcnss, "wcnss_trigger_config")
@@ -144,6 +147,10 @@ require("devres_open_group" in trigger and "devres_close_group" in trigger and
         "WCNSS startup must roll back resources from a failed attempt")
 require(trigger.index("if (penv->triggered)") < trigger.index("devres_open_group"),
         "WCNSS successful repeated opens must not leak a new devres group")
+require("msleep(retry_delay_ms)" in trigger and
+        "Retrying WCNSS PIL startup in %u ms" in trigger and
+        "WCNSS PIL subsystem %s is online" in trigger,
+        "Transient WCNSS PIL startup failures must use bounded backoff and report success")
 vreg_reset = function_body(wcnss_vreg, "wcnss_reset_vreg_state")
 require("pronto_vregs[i].regulator = NULL;" in vreg_reset and
         "iris_vregs[i].regulator = NULL;" in vreg_reset and
