@@ -176,6 +176,7 @@ jobs:
           "${CROSS_COMPILE}nm" out/vmlinux | grep -q wcnss_wlan_init
           "${CROSS_COMPILE}nm" out/vmlinux | grep -q wcnss_wlan_probe
 
+      - name: Compile experimental F2FS fs-verity in separate output tree
         continue-on-error: true
         if: github.ref == 'refs/heads/a20s-modern-backports'
         env:
