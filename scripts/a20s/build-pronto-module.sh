@@ -42,6 +42,8 @@ if [[ ! -d "$src_root/.git" ]]; then
   git clone --filter=blob:none --no-checkout "$repo" "$src_root"
 fi
 git -C "$src_root" fetch --depth=1 origin "$revision"
+git -C "$src_root" sparse-checkout init --cone
+git -C "$src_root" sparse-checkout set drivers/staging/prima
 git -C "$src_root" checkout --detach "$revision"
 test "$(git -C "$src_root" rev-parse HEAD)" = "$revision"
 src="$src_root/drivers/staging/prima"
