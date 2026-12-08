@@ -106,4 +106,7 @@ source "drivers/staging/greybus/Kconfig"
 
 source "drivers/staging/vc04_services/Kconfig"
 
+# Qualcomm Atheros Pronto WLAN driver used by the A20s SDM450 platform.
+source "drivers/staging/prima/Kconfig"
+
 endif # STAGING

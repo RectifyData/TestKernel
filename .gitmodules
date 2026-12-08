@@ -4,3 +4,7 @@
 [submodule "wireguard-linux-compat"]
 	path = vendor/wireguard-linux-compat
 	url = https://github.com/WireGuard/wireguard-linux-compat.git
+
+[submodule "drivers/staging/prima"]
+	path = drivers/staging/prima
+	url = https://github.com/Dev-msm8953/vendor_qcom_opensource_wlan_prima.git
