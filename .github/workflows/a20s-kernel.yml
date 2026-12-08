@@ -131,43 +131,43 @@ jobs:
       - name: Verify PON and camera resource lifetimes
         run: python3 scripts/a20s/test-pon-camera-cleanup.py
       - name: Syntax-check BPF smoke tests (runtime requires target device)
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: cc -Wall -Wextra -Werror -fsyntax-only scripts/a20s/bpf-smoke.c
       - name: Verify cgroup BPF connect callback wiring
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: python3 scripts/a20s/check-cgroup-preconnect.py
       - name: Verify Android netd bind BPF path
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: python3 scripts/a20s/check-netd-bind-bpf.py
       - name: Verify cgroup skb socket lookup helper dispatch
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: python3 scripts/a20s/check-cg-skb-socket-lookup.py
       - name: Verify ILITEK framebuffer resume callback
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: python3 scripts/a20s/check-ilitek-resume.py
       - name: Verify FT8006P panel reset GPIO cleanup
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: python3 scripts/a20s/check-ft-panel-reset-cleanup.py
       - name: Verify WCNSS and IPA/RMNET networking paths
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: python3 scripts/a20s/test-networking.py
       - name: Verify MDSS backlight map and brightness scaling
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: python3 scripts/a20s/check-backlight-scaling.py
       - name: Verify SELinux netlink xperm compatibility
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: python3 scripts/a20s/check-selinux-netlink-xperm.py
       - name: Verify Android Tethering socket-storage verifier compatibility
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: python3 scripts/a20s/check-sk-storage-verifier.py
       - name: Verify FocalTech panel mismatch is not reported as OOM
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: python3 scripts/a20s/check-focaltech-probe.py
       - name: Verify dynamic char majors never fall below the legacy range
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: python3 scripts/a20s/check-chrdev-majors.py
       - name: Verify skip_initramfs console bootstrap
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: python3 scripts/a20s/check-console-setup.py
       - name: Verify Pronto WLAN source integration
         run: python3 scripts/a20s/check-pronto-wlan.py
@@ -190,9 +190,14 @@ jobs:
           test "$(modinfo -F name "$wlan_module")" = "wlan"
           module_vermagic="$(modinfo -F vermagic "$wlan_module")"
           [[ "$module_vermagic" == "$expected_release "* ]] || { echo "Pronto module vermagic mismatch: $module_vermagic" >&2; exit 1; }
-          kernel_layout_crc="$(awk '$2 == "module_layout" { print $1; exit }' out/Module.symvers)"
-          module_layout_crc="$(modprobe --show-modversions "$wlan_module" | awk '$2 == "module_layout" { print $1; exit }')"
-          test -n "$kernel_layout_crc" && test "$module_layout_crc" = "$kernel_layout_crc" || { echo "Pronto module_layout CRC mismatch: module=$module_layout_crc kernel=$kernel_layout_crc" >&2; exit 1; }
+          echo "=== kernel Module.symvers: module_layout ==="
+          awk '$2 == "module_layout" { print; found=1 } END { if (!found) exit 1 }' out/Module.symvers
+          echo "=== module version record: module_layout ==="
+          modprobe --show-modversions "$wlan_module" | tee out/pronto-module-version-records.txt | grep -w module_layout || true
+          kernel_layout_crc="$(awk '$2 == "module_layout" { print tolower($1); exit }' out/Module.symvers)"
+          module_layout_crc="$(awk '$NF == "module_layout" { print tolower($1); exit }' out/pronto-module-version-records.txt)"
+          printf 'DEBUG kernel_layout_crc=<%s> module_layout_crc=<%s>\n' "$kernel_layout_crc" "$module_layout_crc"
+          test -n "$kernel_layout_crc" && test -n "$module_layout_crc" && test "$module_layout_crc" = "$kernel_layout_crc" || { echo "Pronto module_layout CRC mismatch or missing record: module=$module_layout_crc kernel=$kernel_layout_crc" >&2; exit 1; }
           printf 'module=%s\nvermagic=%s\nmodule_layout_crc=%s\n' "$(modinfo -F name "$wlan_module")" "$module_vermagic" "$module_layout_crc" > out/wlan-module-verification.txt
           "${CROSS_COMPILE}nm" out/vmlinux | grep -q wcnss_wlan_init
           "${CROSS_COMPILE}nm" out/vmlinux | grep -q wcnss_wlan_probe
@@ -301,7 +306,7 @@ jobs:
           grep -Fxq CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE=y artifacts/kernel.config
           test -s artifacts/Image.gz-dtb
       - name: Verify Android Uprobe BPF support
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: |
           for setting in CONFIG_ARCH_SUPPORTS_UPROBES=y CONFIG_UPROBE_EVENT=y CONFIG_UPROBES=y CONFIG_BPF_EVENTS=y; do
             grep -Fxq "$setting" artifacts/kernel.config || { echo "Missing $setting"; exit 1; }
@@ -310,7 +315,7 @@ jobs:
           test -s out/kernel/events/uprobes.o
       - name: Verify staged EROFS and LRU code
         continue-on-error: true
-        if: github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/a20s-modern-backports' || github.event_name == 'pull_request'
         run: |
           grep -Fxq 'CONFIG_EROFS_FS=y' artifacts/kernel.config
           grep -Fxq 'CONFIG_EROFS_FS_ZIP=y' artifacts/kernel.config
