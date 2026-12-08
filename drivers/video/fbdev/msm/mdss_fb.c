@@ -1438,8 +1438,15 @@ static int mdss_fb_probe(struct platform_device *pdev)
 		pr_err("pm_runtime: fail to set active.\n");
 	pm_runtime_enable(mfd->fbi->dev);
 
-	/* android supports only one lcd-backlight/lcd for now */
-	if (!lcd_backlight_registered) {
+	/*
+	 * Android exposes a single lcd-backlight control.  A writeback
+	 * framebuffer can probe before the physical DSI panel when the
+	 * panel's first probe is deferred for its regulators.  Never bind
+	 * the global brightness control to that virtual framebuffer: wait
+	 * for the real display panel so brightness writes reach its callback.
+	 */
+	if (!lcd_backlight_registered &&
+		mfd->panel.type != WRITEBACK_PANEL) {
 		backlight_led.brightness = mfd->panel_info->brightness_max;
 		backlight_led.max_brightness = mfd->panel_info->brightness_max;
 		if (led_classdev_register(&pdev->dev, &backlight_led))
