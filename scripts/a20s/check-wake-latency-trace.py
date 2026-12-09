@@ -48,7 +48,7 @@ def body(name: str) -> str:
         elif state in ("string", "char"):
             if escaped:
                 escaped = False
-            elif ch == "\\\\":
+            elif ch == "\\":
                 escaped = True
             elif (state == "string" and ch == '"') or (state == "char" and ch == "'"):
                 state = "code"
