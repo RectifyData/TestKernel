@@ -2052,7 +2052,7 @@ static int mdss_fb_blank_unblank(struct msm_fb_data_type *mfd)
 		elapsed_ms = ktime_ms_delta(ktime_get(), stage_start);
 		if (elapsed_ms >= 50)
 			pr_info("A20S_WAKE_TRACE: display_thread_start fb%d "
-				"elapsed_ms=%lld ret=%d\\n",
+				"elapsed_ms=%lld ret=%d\n",
 				mfd->index, elapsed_ms, ret);
 		if (IS_ERR_VALUE((unsigned long)ret))
 			return ret;
@@ -2078,7 +2078,7 @@ static int mdss_fb_blank_unblank(struct msm_fb_data_type *mfd)
 		elapsed_ms = ktime_ms_delta(ktime_get(), stage_start);
 		if (elapsed_ms >= 50)
 			pr_info("A20S_WAKE_TRACE: panel_on_fnc fb%d "
-				"elapsed_ms=%lld ret=%d\\n",
+				"elapsed_ms=%lld ret=%d\n",
 				mfd->index, elapsed_ms, ret);
 		if (ret) {
 			mdss_fb_stop_disp_thread(mfd);
@@ -2134,14 +2134,14 @@ static int mdss_fb_blank_unblank(struct msm_fb_data_type *mfd)
 		elapsed_ms = ktime_ms_delta(ktime_get(), stage_start);
 		if (elapsed_ms >= 50)
 			pr_info("A20S_WAKE_TRACE: backlight_restore fb%d "
-				"elapsed_ms=%lld\\n", mfd->index, elapsed_ms);
+				"elapsed_ms=%lld\n", mfd->index, elapsed_ms);
 	}
 
 error:
 	elapsed_ms = ktime_ms_delta(ktime_get(), wake_start);
 	if (elapsed_ms >= 50)
 		pr_info("A20S_WAKE_TRACE: blank_unblank fb%d total_ms=%lld "
-			"ret=%d power_state=%d\\n",
+			"ret=%d power_state=%d\n",
 			mfd->index, elapsed_ms, ret, mfd->panel_power_state);
 	return ret;
 }
@@ -3176,7 +3176,7 @@ static int __mdss_fb_wait_for_fence_sub(struct msm_sync_pt_data *sync_pt_data,
 		if (wait_elapsed_ms >= 100)
 			pr_info("A20S_WAKE_TRACE: fence_wait phase=initial "
 				"fence=%s stream=%s elapsed_ms=%lld ret=%d "
-				"index=%d/%d timeline=%d\\n",
+				"index=%d/%d timeline=%d\n",
 				mdss_get_sync_fence_name(fences[i]),
 				sync_pt_data->fence_name, wait_elapsed_ms, ret,
 				i + 1, fence_cnt, sync_pt_data->timeline_value);
@@ -3202,7 +3202,7 @@ static int __mdss_fb_wait_for_fence_sub(struct msm_sync_pt_data *sync_pt_data,
 			if (wait_elapsed_ms >= 100)
 				pr_info("A20S_WAKE_TRACE: fence_wait phase=retry "
 					"fence=%s stream=%s elapsed_ms=%lld ret=%d "
-					"index=%d/%d timeline=%d\\n",
+					"index=%d/%d timeline=%d\n",
 					mdss_get_sync_fence_name(fences[i]),
 					sync_pt_data->fence_name, wait_elapsed_ms,
 					ret, i + 1, fence_cnt,
@@ -3406,7 +3406,7 @@ static int mdss_fb_pan_idle(struct msm_fb_data_type *mfd)
 	wait_elapsed_ms = ktime_ms_delta(ktime_get(), wait_start);
 	if (wait_elapsed_ms >= 100)
 		pr_info("A20S_WAKE_TRACE: pan_idle fb%d elapsed_ms=%lld "
-			"ret=%d commits=%d shutdown=%d\\n",
+			"ret=%d commits=%d shutdown=%d\n",
 			mfd->index, wait_elapsed_ms, ret,
 			atomic_read(&mfd->commits_pending), mfd->shutdown_pending);
 	if (!ret) {
