@@ -2,7 +2,7 @@ name: A20s kernel
 on:
   workflow_dispatch:
   push:
-    branches: [a20s-modern-backports, fix/pronto-wlan-module-abi]
+    branches: [a20s-modern-backports, fix/pronto-wlan-module-abi, fix/a20s-wifi-runtime-wake-latency]
     paths:
       - 'drivers/android/**'
       - 'drivers/input/misc/abov_sar*.c'
@@ -136,6 +136,9 @@ jobs:
       - name: Verify cgroup skb socket lookup helper dispatch
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-cg-skb-socket-lookup.py
+      - name: Verify MDSS wake latency timing tracepoints
+        if: github.ref == 'refs/heads/fix/a20s-wifi-runtime-wake-latency'
+        run: python3 scripts/a20s/check-wake-latency-trace.py
       - name: Verify ILITEK framebuffer resume callback
         if: github.ref == 'refs/heads/a20s-modern-backports'
         run: python3 scripts/a20s/check-ilitek-resume.py
@@ -338,7 +341,7 @@ jobs:
           name: A20s-kernel
           path: artifacts/
       - name: Publish kernel release
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/a20s-modern-backports'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/a20s-modern-backports' || github.ref == 'refs/heads/fix/a20s-wifi-runtime-wake-latency'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -359,18 +362,35 @@ jobs:
 
           # Publish a normal GitHub Release. GitHub still associates a tag with
           # each release; the key distinction is that this is not marked prerelease.
-          gh release create "$release_tag" artifacts/* \
-            --target "$GITHUB_SHA" \
-            --title "A20s kernel (experimental) ${GITHUB_SHA:0:8}" \
-            --latest \
-            --notes-file "$RUNNER_TEMP/a20s-changelog.md"
+          if [[ "$GITHUB_REF" == "refs/heads/fix/a20s-wifi-runtime-wake-latency" ]]; then
+            cat >> "$RUNNER_TEMP/a20s-changelog.md" <<'EOF'
 
-          # Verify the release was published as a regular, non-draft release
-          # and that the compiled artifacts were attached successfully.
+          ## Candidate scope
+
+          This prerelease adds MDSS wake-path timing instrumentation for acquire fences, pending commits, panel-on, display-thread start and backlight restoration. It does not change fence timeout semantics. Device runtime validation is still required.
+          EOF
+            gh release create "$release_tag" artifacts/* \
+              --target "$GITHUB_SHA" \
+              --title "A20s kernel wake/WLAN diagnostics (experimental) ${GITHUB_SHA:0:8}" \
+              --prerelease \
+              --notes-file "$RUNNER_TEMP/a20s-changelog.md"
+          else
+            gh release create "$release_tag" artifacts/* \
+              --target "$GITHUB_SHA" \
+              --title "A20s kernel (experimental) ${GITHUB_SHA:0:8}" \
+              --latest \
+              --notes-file "$RUNNER_TEMP/a20s-changelog.md"
+          fi
+
+          # Verify the release type and attached build outputs.
           release_json="$(gh release view "$release_tag" --json isDraft,isPrerelease,url,assets)"
-          jq -e '
+          expected_prerelease=false
+          if [[ "$GITHUB_REF" == "refs/heads/fix/a20s-wifi-runtime-wake-latency" ]]; then
+            expected_prerelease=true
+          fi
+          jq -e --argjson expected_prerelease "$expected_prerelease" '
             .isDraft == false and
-            .isPrerelease == false and
+            .isPrerelease == $expected_prerelease and
             (.assets | length) > 0
           ' <<< "$release_json" >/dev/null
 
