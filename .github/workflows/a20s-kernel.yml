@@ -2,7 +2,7 @@ name: A20s kernel
 on:
   workflow_dispatch:
   push:
-    branches: [a20s-modern-backports, fix/pronto-wlan-module-abi]
+    branches: [a20s-modern-backports, fix/pronto-wlan-module-abi, fix/a20s-ft8006p-dsi-on-batching]
     paths:
       - 'drivers/android/**'
       - 'drivers/input/misc/abov_sar*.c'
@@ -14,6 +14,7 @@ on:
       - 'drivers/soc/qcom/wcnss/**'
       - 'drivers/platform/msm/ipa/ipa_v2/**'
       - 'drivers/video/fbdev/msm/mdss_dsi.c'
+      - 'arch/arm64/boot/dts/qcom/sdm450-pmi632-mtp-s3-S86117AA1.dts'
       - 'drivers/video/fbdev/msm/mdss_dsi.h'
       - 'drivers/media/platform/msm/camera_v2/sensor/**'
       - 'arch/arm64/kernel/*_emu.c'
