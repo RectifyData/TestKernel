@@ -175,6 +175,27 @@ require("subsys_notif_register_notifier" in trigger and
         "penv->wcnss_notif_hdle = NULL;" in trigger,
         "WCNSS retry must re-register its subsystem notifier safely")
 
+# WCNSS NV firmware parsing and XO power-vote error handling.
+nv_download = function_body(wcnss, "wcnss_nvbin_dnld")
+require("nv->size <= sizeof(u32)" in nv_download and
+        "nv_blob_size = nv->size - sizeof(u32);" in nv_download,
+        "WCNSS NV download must reject a blob shorter than its four-byte header")
+require("goto err_free_nv;" in nv_download and
+        "if (nv)\n\t\trelease_firmware(nv);" in nv_download,
+        "WCNSS NV download must release firmware on malformed or failed requests")
+
+xo_setter = function_body(wcnss, "wcnss_set_iris_xo_mode")
+require("if (penv)" in xo_setter,
+        "WCNSS XO-mode setter must tolerate teardown/no device state")
+
+notif = function_body(wcnss, "wcnss_notif_cb")
+require(re.search(
+    r"ret\s*=\s*wcnss_wlan_power\([^;]*WCNSS_WLAN_SWITCH_ON,\s*&xo_mode\);"
+    r"\s*if\s*\(ret\)\s*\{[^}]*\}\s*else\s*\{\s*"
+    r"wcnss_set_iris_xo_mode\(xo_mode\);",
+    notif, re.S) is not None,
+    "WCNSS must commit the XO mode only after a successful power-on vote")
+
 # IPA filter replacement/deletion must use metadata for the installed rule,
 # not the mutable cache populated by the next modem request.
 require("q6_ul_filter_rule_ip[MAX_NUM_Q6_RULE]" in qmi_header and
