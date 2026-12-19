@@ -1,0 +1,53 @@
+name: One-time A20s branch consolidation cleanup
+
+on:
+  push:
+    branches:
+      - a20s-modern-backports
+
+permissions:
+  contents: write
+
+jobs:
+  delete-obsolete-branches:
+    if: github.event.head_commit.message == 'chore(repo): delete obsolete A20s branches'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete every branch ref except the default integration branch
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const keep = "a20s-modern-backports";
+            const metadata = await github.rest.repos.get({ owner, repo });
+            if (metadata.data.default_branch !== keep) {
+              throw new Error("Refusing cleanup: repository default branch is not " + keep);
+            }
+            const branches = await github.paginate(
+              github.rest.repos.listBranches,
+              { owner, repo, per_page: 100 }
+            );
+            core.info("Found " + branches.length + " branch refs.");
+            let deleted = 0;
+            for (const branch of branches) {
+              if (branch.name === keep) {
+                core.info("Keeping default branch: " + branch.name);
+                continue;
+              }
+              await github.rest.git.deleteRef({
+                owner,
+                repo,
+                ref: "heads/" + branch.name
+              });
+              deleted++;
+              core.info("Deleted: " + branch.name);
+            }
+            core.summary
+              .addHeading("A20s branch cleanup")
+              .addTable([
+                [{data:"Result",header:true},{data:"Count",header:true}],
+                ["Branches discovered", String(branches.length)],
+                ["Default branch retained", keep],
+                ["Other branches deleted", String(deleted)]
+              ])
+              .write();
