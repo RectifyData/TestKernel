@@ -1,0 +1,47 @@
+#!/sbin/sh
+OUTFD="$2"
+ui_print() {
+    echo "ui_print $*" > "/proc/self/fd/$OUTFD"
+    echo "ui_print" > "/proc/self/fd/$OUTFD"
+}
+fail() { ui_print "ERROR: $*"; exit 1; }
+
+BLOCK=/dev/block/mmcblk0p63
+BACKUP_NAME=init.a20s-init127.original
+OWN_MOUNT=0
+RESTORE_RO=0
+ui_print "A20s Init-127 bootstrap restore"
+[ -b "$BLOCK" ] || fail "system block device p63 is missing"
+
+MOUNT_INFO=""
+while read -r SRC MP FSTYPE OPTS REST; do
+    RESOLVED="$(readlink -f "$SRC" 2>/dev/null)"
+    if [ "$RESOLVED" = "$BLOCK" ] || [ "$SRC" = "$BLOCK" ]; then
+        MOUNT_INFO="$MP|$OPTS"
+        break
+    fi
+done < /proc/mounts
+
+if [ -n "$MOUNT_INFO" ]; then
+    ROOT="${MOUNT_INFO%%|*}"
+    OPTS="${MOUNT_INFO#*|}"
+    case ",$OPTS," in
+        *,ro,*) mount -o remount,rw "$ROOT" || fail "cannot remount system writable"; RESTORE_RO=1 ;;
+    esac
+else
+    ROOT=/tmp/a20s-init127-system
+    mkdir -p "$ROOT" || fail "cannot create system mountpoint"
+    mount -t ext4 -o rw,noatime "$BLOCK" "$ROOT" || fail "cannot mount system p63"
+    OWN_MOUNT=1
+fi
+
+[ -L "$ROOT/$BACKUP_NAME" ] || fail "original /init backup symlink is missing"
+[ -f "$ROOT/init" ] || fail "patched /init file is missing"
+rm -f "$ROOT/init"
+mv "$ROOT/$BACKUP_NAME" "$ROOT/init" || fail "cannot restore original /init symlink"
+sync
+ui_print "Restored original /init -> /system/bin/init symlink."
+if [ "$RESTORE_RO" = 1 ]; then mount -o remount,ro "$ROOT"; fi
+if [ "$OWN_MOUNT" = 1 ]; then umount "$ROOT"; fi
+ui_print "Restore complete. Reboot System."
+exit 0
