@@ -1,0 +1,56 @@
+name: A20s Init-127 system-root handoff fix
+
+on:
+  push:
+    branches:
+      - fix/a20s-init127-system-root-handoff
+    paths:
+      - 'scripts/a20s/init127/**'
+      - '.github/workflows/a20s-init127-fix.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install AArch64 compiler and test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld python3 binutils
+
+      - name: Build bootstrap and recovery ZIPs
+        run: bash scripts/a20s/init127/build-init127.sh "$GITHUB_WORKSPACE/artifacts"
+
+      - name: Upload validated build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: A20s-Init127-System-Init-Fix
+          path: |
+            artifacts/A20s-Init127-System-Init-Fix.zip
+            artifacts/A20s-Init127-System-Init-Restore.zip
+            artifacts/init
+            artifacts/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Publish experimental GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="a20s-init127-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "A20s Init-127 system-root handoff fix" \
+            --notes "Static AArch64 /init bootstrap for the SM-A207M Android 17 GSI. The kernel mounts system p63 as root; the bootstrap creates early pseudo-filesystems, mounts vendor p64 and product p65 read-only, then execs /system/bin/init selinux_setup. Includes TWRP installer and rollback ZIP. Host validation passed. NOT yet hardware-boot-verified; retain TWRP access and the restore ZIP." \
+            artifacts/A20s-Init127-System-Init-Fix.zip \
+            artifacts/A20s-Init127-System-Init-Restore.zip \
+            artifacts/init \
+            artifacts/SHA256SUMS
