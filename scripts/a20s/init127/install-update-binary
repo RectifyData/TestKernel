@@ -1,0 +1,73 @@
+#!/sbin/sh
+OUTFD="$2"
+ZIPFILE="$3"
+ui_print() {
+    echo "ui_print $*" > "/proc/self/fd/$OUTFD"
+    echo "ui_print" > "/proc/self/fd/$OUTFD"
+}
+fail() { ui_print "ERROR: $*"; exit 1; }
+
+BLOCK=/dev/block/mmcblk0p63
+BACKUP_NAME=init.a20s-init127.original
+WORK=/tmp/a20s-init127-fix
+OWN_MOUNT=0
+RESTORE_RO=0
+
+ui_print "A20s Init-127 bootstrap fix"
+ui_print "System p63 | vendor p64 | product p65"
+mkdir -p "$WORK" || fail "cannot create temporary directory"
+unzip -p "$ZIPFILE" payload/init > "$WORK/init" || fail "cannot extract bootstrap"
+chmod 0755 "$WORK/init" || fail "cannot prepare bootstrap"
+
+[ -b "$BLOCK" ] || fail "system block device p63 is missing"
+[ -b /dev/block/mmcblk0p64 ] || fail "vendor block device p64 is missing"
+[ -b /dev/block/mmcblk0p65 ] || fail "product block device p65 is missing"
+
+MOUNT_INFO=""
+while read -r SRC MP FSTYPE OPTS REST; do
+    RESOLVED="$(readlink -f "$SRC" 2>/dev/null)"
+    if [ "$RESOLVED" = "$BLOCK" ] || [ "$SRC" = "$BLOCK" ]; then
+        MOUNT_INFO="$MP|$OPTS"
+        break
+    fi
+done < /proc/mounts
+
+if [ -n "$MOUNT_INFO" ]; then
+    ROOT="${MOUNT_INFO%%|*}"
+    OPTS="${MOUNT_INFO#*|}"
+    case ",$OPTS," in
+        *,ro,*) mount -o remount,rw "$ROOT" || fail "cannot remount system writable"; RESTORE_RO=1 ;;
+    esac
+else
+    ROOT=/tmp/a20s-init127-system
+    mkdir -p "$ROOT" || fail "cannot create system mountpoint"
+    mount -t ext4 -o rw,noatime "$BLOCK" "$ROOT" || fail "cannot mount system p63"
+    OWN_MOUNT=1
+fi
+
+[ -L "$ROOT/init" ] || fail "expected /init symlink is not present on p63"
+[ "$(readlink "$ROOT/init")" = "/system/bin/init" ] || fail "unexpected /init target"
+[ -x "$ROOT/system/bin/init" ] || fail "target second-stage init is missing"
+[ ! -e "$ROOT/$BACKUP_NAME" ] || fail "original-init backup already exists"
+
+cp "$WORK/init" "$ROOT/init.a20s-init127.new" || fail "cannot copy bootstrap"
+chmod 0750 "$ROOT/init.a20s-init127.new" || fail "cannot set init permissions"
+chown 0:0 "$ROOT/init.a20s-init127.new" || fail "cannot set init ownership"
+chcon u:object_r:init_exec:s0 "$ROOT/init.a20s-init127.new" || fail "cannot set init_exec label"
+
+mv "$ROOT/init" "$ROOT/$BACKUP_NAME" || fail "cannot preserve original /init symlink"
+if ! mv "$ROOT/init.a20s-init127.new" "$ROOT/init"; then
+    mv "$ROOT/$BACKUP_NAME" "$ROOT/init"
+    fail "cannot install bootstrap; original /init was restored"
+fi
+sync
+ui_print "Installed bootstrap at /init."
+ui_print "Original symlink saved as /$BACKUP_NAME."
+ui_print "The bootstrap mounts vendor/product read-only and calls init selinux_setup."
+ui_print "Only the /init entry on system p63 was changed."
+
+if [ "$RESTORE_RO" = 1 ]; then mount -o remount,ro "$ROOT"; fi
+if [ "$OWN_MOUNT" = 1 ]; then umount "$ROOT"; fi
+rm -rf "$WORK"
+ui_print "Installation complete. Reboot System to test."
+exit 0
