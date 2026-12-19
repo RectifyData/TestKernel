@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   delete-obsolete-branches:
-    if: github.event.head_commit.message == 'chore(repo): delete obsolete A20s branches'
+    if: "github.event.head_commit.message == 'chore(repo): delete obsolete A20s branches'"
     runs-on: ubuntu-latest
     steps:
       - name: Delete every branch ref except the default integration branch
