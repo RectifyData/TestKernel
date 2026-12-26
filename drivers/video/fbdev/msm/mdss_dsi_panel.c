@@ -153,9 +153,12 @@ static void mdss_dsi_panel_bklt_pwm(struct mdss_dsi_ctrl_pdata *ctrl, int level)
 
 	if (!ctrl->pwm_enabled) {
 		ret = pwm_enable(ctrl->pwm_bl);
-		if (ret)
+		if (ret) {
 			pr_err("%s: pwm_enable() failed err=%d\n", __func__,
 				ret);
+			/* Keep the state disabled so a later brightness update retries. */
+			return;
+		}
 		ctrl->pwm_enabled = 1;
 	}
 }
