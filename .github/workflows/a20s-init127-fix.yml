@@ -4,6 +4,13 @@ on:
   push:
     branches:
       - fix/a20s-init127-system-root-handoff
+      - a20s-modern-backports
+    paths:
+      - 'scripts/a20s/init127/**'
+      - '.github/workflows/a20s-init127-fix.yml'
+  pull_request:
+    branches:
+      - a20s-modern-backports
     paths:
       - 'scripts/a20s/init127/**'
       - '.github/workflows/a20s-init127-fix.yml'
@@ -40,6 +47,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish experimental GitHub prerelease
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
