@@ -30,6 +30,9 @@ for token in ("/system/bin/init", "selinux_setup", "/dev/block/mmcblk0p64",
               "block_device_number("):
     assert token in source, "missing source token: " + token
 assert "259U << 8" not in source, "partition device numbers must not be hardcoded"
+assert source.index('node("/dev/kmsg"') < source.index(
+    'block_device_number("/sys/block/mmcblk0/mmcblk0p64/dev")'
+), "kernel logging must exist before partition lookup can fail"
 
 # Match the Linux dev_t encoding used by mknodat and exercise common storage
 # majors/minors. The A20s bootstrap obtains the values from sysfs at runtime.
