@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Static validation for the A20s init bootstrap and TWRP ZIPs."""
 from __future__ import annotations
+import os
 import struct
 import subprocess
 import sys
@@ -23,8 +24,22 @@ root = Path(__file__).resolve().parent
 source = (root / "bootstrap.c").read_text()
 for token in ("/system/bin/init", "selinux_setup", "/dev/block/mmcblk0p64",
               "/dev/block/mmcblk0p65", "/system/product", "/debug_ramdisk",
-              "/second_stage_resources"):
+              "/second_stage_resources", "SYS_read",
+              "/sys/block/mmcblk0/mmcblk0p64/dev",
+              "/sys/block/mmcblk0/mmcblk0p65/dev",
+              "block_device_number("):
     assert token in source, "missing source token: " + token
+assert "259U << 8" not in source, "partition device numbers must not be hardcoded"
+
+# Match the Linux dev_t encoding used by mknodat and exercise common storage
+# majors/minors. The A20s bootstrap obtains the values from sysfs at runtime.
+def encode_dev(major, minor):
+    assert 0 <= major <= 0xfff and 0 <= minor <= 0xfffff
+    return (minor & 0xff) | (major << 8) | ((minor & ~0xff) << 12)
+
+for major, minor in ((179, 64), (179, 65), (259, 32), (259, 33), (8, 64)):
+    encoded = encode_dev(major, minor)
+    assert os.major(encoded) == major and os.minor(encoded) == minor
 for script in (root / "install-update-binary", root / "restore-update-binary"):
     subprocess.run(["sh", "-n", str(script)], check=True)
 
