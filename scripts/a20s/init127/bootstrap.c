@@ -24,6 +24,7 @@ typedef unsigned int u32;
 #define SYS_chdir 49
 #define SYS_openat 56
 #define SYS_close 57
+#define SYS_read 63
 #define SYS_write 64
 #define SYS_setgroups 159
 #define SYS_umask 166
@@ -67,6 +68,64 @@ __attribute__((noreturn)) static void fail(const char *where) {
     sc1(SYS_exit_group, 127);
     for (;;) { }
 }
+
+/*
+ * Read the live device number from sysfs instead of assuming a dev_t.
+ * The major/minor allocation is owned by the running kernel and may differ
+ * between boot/recovery kernels or storage configurations.
+ */
+static u32 parse_dev_component(const char *buf, u64 *pos, u64 len) {
+    u32 value = 0;
+    u64 digits = 0;
+
+    while (*pos < len && buf[*pos] >= '0' && buf[*pos] <= '9') {
+        u32 digit = (u32)(buf[*pos] - '0');
+        if (value > (0xfffffU - digit) / 10U)
+            fail("sysfs device number overflow");
+        value = value * 10U + digit;
+        ++*pos;
+        ++digits;
+    }
+    if (!digits)
+        fail("malformed sysfs device number");
+    return value;
+}
+
+static u32 encode_dev(u32 major, u32 minor) {
+    if (major > 0xfffU || minor > 0xfffffU)
+        fail("unsupported sysfs device number");
+    return (minor & 0xffU) | (major << 8) |
+           ((minor & ~0xffU) << 12);
+}
+
+static u32 block_device_number(const char *path) {
+    char buf[32];
+    s64 fd = syscall6(SYS_openat, AT_FDCWD, (s64)path,
+                      O_CLOEXEC, 0, 0, 0);
+    if (fd < 0)
+        fail(path);
+
+    s64 count = syscall6(SYS_read, fd, (s64)buf, sizeof(buf) - 1,
+                         0, 0, 0);
+    syscall6(SYS_close, fd, 0, 0, 0, 0, 0);
+    if (count <= 0)
+        fail(path);
+
+    u64 pos = 0;
+    u64 len = (u64)count;
+    u32 major = parse_dev_component(buf, &pos, len);
+    if (pos >= len || buf[pos++] != ':')
+        fail("malformed sysfs major:minor separator");
+    u32 minor = parse_dev_component(buf, &pos, len);
+
+    while (pos < len) {
+        char ch = buf[pos++];
+        if (ch != '\n' && ch != '\r' && ch != ' ' && ch != '\t')
+            fail("trailing data in sysfs device number");
+    }
+
+    return encode_dev(major, minor);
+}
 static void dir(const char *p) {
     s64 r = sc3(SYS_mkdirat, AT_FDCWD, (s64)p, 0755);
     if (r < 0 && r != -EEXIST) fail(p);
@@ -104,22 +163,29 @@ static int bootstrap(void) {
     mount_fs("tmpfs", "/dev", "tmpfs", MS_NOSUID, "mode=0755");
     dir("/dev/pts"); dir("/dev/socket"); dir("/dev/dm-user"); dir("/dev/block");
 
-    /* Forensic partition map: vendor p64=259:32, product p65=259:33. */
-    node("/dev/block/mmcblk0p64", S_IFBLK | 0600, (259U << 8) | 32U);
-    node("/dev/block/mmcblk0p65", S_IFBLK | 0600, (259U << 8) | 33U);
-
     mount_fs("devpts", "/dev/pts", "devpts", 0, "mode=0620,gid=5");
     mount_fs("proc", "/proc", "proc", 0, 0);
     mount_fs("sysfs", "/sys", "sysfs", 0, 0);
-    dir("/sys/fs"); dir("/sys/fs/selinux");
-    mount_fs("selinuxfs", "/sys/fs/selinux", "selinuxfs", 0, 0);
 
+    /* Make kernel logging available before any fallible partition lookup. */
     node("/dev/kmsg", S_IFCHR | 0600, (1U << 8) | 11U);
     node("/dev/random", S_IFCHR | 0666, (1U << 8) | 8U);
     node("/dev/urandom", S_IFCHR | 0666, (1U << 8) | 9U);
     node("/dev/ptmx", S_IFCHR | 0666, (5U << 8) | 2U);
     node("/dev/null", S_IFCHR | 0666, (1U << 8) | 3U);
     node("/dev/console", S_IFCHR | 0600, (5U << 8) | 1U);
+
+    /*
+     * Resolve the physical eMMC partitions after sysfs is mounted. Never
+     * encode guessed major/minor values into PID 1's block-device nodes.
+     */
+    node("/dev/block/mmcblk0p64", S_IFBLK | 0600,
+         block_device_number("/sys/block/mmcblk0/mmcblk0p64/dev"));
+    node("/dev/block/mmcblk0p65", S_IFBLK | 0600,
+         block_device_number("/sys/block/mmcblk0/mmcblk0p65/dev"));
+
+    dir("/sys/fs"); dir("/sys/fs/selinux");
+    mount_fs("selinuxfs", "/sys/fs/selinux", "selinuxfs", 0, 0);
 
     /* The capture verified both ext4 filesystems mount read-only. /product
        resolves to /system/product in this GSI system root. */

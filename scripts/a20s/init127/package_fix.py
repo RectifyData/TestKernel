@@ -31,8 +31,10 @@ def main():
     readme = """A20s Init-127 Bootstrap Fix (TWRP)
 
 Target: Samsung Galaxy A20s SM-A207M, Android 17 GSI.
-Partition map: system root p63 (259:31), vendor p64 (259:32),
-product p65 (259:33). p64 and p65 were verified ext4 and mountable read-only.
+Partition map: system root p63, vendor p64, product p65.
+The bootstrap reads the live major:minor values for p64 and p65 from sysfs;
+it does not assume the same device numbers across kernel builds.
+The supplied capture verified p64 and p65 as ext4 and mountable read-only.
 
 The kernel mounts p63 as / and executes /init without a stage argument.
 The GSI /init points to second-stage-only /system/bin/init, which exits 127

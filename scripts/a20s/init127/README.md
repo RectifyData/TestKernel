@@ -10,9 +10,9 @@ skip_initramfs, the kernel starts it directly with argc=1.
 
 The TWRP installer replaces only the root-level /init symlink on p63 with a
 small static AArch64 bootstrap. It creates the early mount targets and pseudo
-filesystems normally prepared by first-stage init, creates block nodes for
-vendor p64 and product p65 from the captured device map, mounts both ext4
-partitions read-only, then executes:
+filesystems normally prepared by first-stage init, mounts sysfs, reads the live major:minor values for vendor p64 and product
+p65, creates their block nodes from those values, mounts both ext4 partitions
+read-only, then executes:
 
     /system/bin/init selinux_setup
 
@@ -22,6 +22,11 @@ is not replaced.
 
 The product partition is mounted at /system/product because the target GSI's
 /product path resolves there.
+
+The device-node numbers are read from
+/sys/block/mmcblk0/mmcblk0p64/dev and
+/sys/block/mmcblk0/mmcblk0p65/dev at boot. This avoids relying on fixed major
+and minor values baked into a recovery or a different kernel build.
 
 ## Install and rollback
 
