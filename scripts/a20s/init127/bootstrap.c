@@ -167,6 +167,14 @@ static int bootstrap(void) {
     mount_fs("proc", "/proc", "proc", 0, 0);
     mount_fs("sysfs", "/sys", "sysfs", 0, 0);
 
+    /* Make kernel logging available before any fallible partition lookup. */
+    node("/dev/kmsg", S_IFCHR | 0600, (1U << 8) | 11U);
+    node("/dev/random", S_IFCHR | 0666, (1U << 8) | 8U);
+    node("/dev/urandom", S_IFCHR | 0666, (1U << 8) | 9U);
+    node("/dev/ptmx", S_IFCHR | 0666, (5U << 8) | 2U);
+    node("/dev/null", S_IFCHR | 0666, (1U << 8) | 3U);
+    node("/dev/console", S_IFCHR | 0600, (5U << 8) | 1U);
+
     /*
      * Resolve the physical eMMC partitions after sysfs is mounted. Never
      * encode guessed major/minor values into PID 1's block-device nodes.
@@ -178,13 +186,6 @@ static int bootstrap(void) {
 
     dir("/sys/fs"); dir("/sys/fs/selinux");
     mount_fs("selinuxfs", "/sys/fs/selinux", "selinuxfs", 0, 0);
-
-    node("/dev/kmsg", S_IFCHR | 0600, (1U << 8) | 11U);
-    node("/dev/random", S_IFCHR | 0666, (1U << 8) | 8U);
-    node("/dev/urandom", S_IFCHR | 0666, (1U << 8) | 9U);
-    node("/dev/ptmx", S_IFCHR | 0666, (5U << 8) | 2U);
-    node("/dev/null", S_IFCHR | 0666, (1U << 8) | 3U);
-    node("/dev/console", S_IFCHR | 0600, (5U << 8) | 1U);
 
     /* The capture verified both ext4 filesystems mount read-only. /product
        resolves to /system/product in this GSI system root. */
